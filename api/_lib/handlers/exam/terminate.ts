@@ -1,6 +1,7 @@
 import { jsonHandler, HttpError, readJsonBody } from '../../http.js';
 import { requireUser } from '../../session.js';
 import { sql } from '../../db.js';
+import { getClientIp } from '../../rateLimit.js';
 import { gradeAttemptFromDb } from './gradeAttempt.js';
 import type { ApiRequest, ApiResponse } from '../../types.js';
 
@@ -53,8 +54,11 @@ export default jsonHandler(async (req: ApiRequest, _res: ApiResponse) => {
     RETURNING *
   `;
 
+  const clientIp = getClientIp(req);
+  const userAgent = (req.headers['user-agent'] as string) || null;
+
   await sql`
-    INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+    INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address, user_agent)
     VALUES (
       ${user.id},
       'EXAM_TERMINATED_FOR_VIOLATION',
@@ -62,9 +66,13 @@ export default jsonHandler(async (req: ApiRequest, _res: ApiResponse) => {
       ${attempt_id},
       ${JSON.stringify({
         student_id: attempt.student_id,
+        quiz_id: attempt.quiz_id,
         reason,
+        score: scorePercentage,
         terminated_by: user.id,
-      })}
+      })},
+      ${clientIp},
+      ${userAgent}
     )
   `;
 

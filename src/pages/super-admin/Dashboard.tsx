@@ -13,7 +13,10 @@ import {
   Settings,
   ArrowRight,
   Clock,
+  Award,
+  Printer,
 } from 'lucide-react';
+import { printPlatformTractionReport } from '../../utils/academicExportUtils';
 import {
   AreaChart,
   Area,
@@ -58,6 +61,7 @@ export default function SuperAdminDashboard() {
   const [healthMetrics, setHealthMetrics] = useState<any[]>([]);
   const [recentAudits, setRecentAudits] = useState<any[]>([]);
   const [failedLogins, setFailedLogins] = useState<any[]>([]);
+  const [impactLedger, setImpactLedger] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -72,6 +76,7 @@ export default function SuperAdminDashboard() {
         healthRows,
         auditRows,
         failedRows,
+        ledgerData,
       ] = await Promise.all([
         db.getUserRoleStats(),
         db.getQuizStats(),
@@ -80,7 +85,10 @@ export default function SuperAdminDashboard() {
         db.getRecentHealthMetrics(undefined, 4),
         db.getAuditLogs(5, 0),
         db.getFailedLoginAttempts(5),
+        db.getInstitutionalImpactLedger().catch(() => null),
       ]);
+
+      if (ledgerData) setImpactLedger(ledgerData);
 
       const quizRow = Array.isArray(quizStatsRows) ? quizStatsRows[0] : quizStatsRows;
 
@@ -164,7 +172,18 @@ export default function SuperAdminDashboard() {
             Real-time overview of platform users, assessments, security alerts, and system health.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {impactLedger && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => printPlatformTractionReport(impactLedger)}
+              className="border-indigo-300 text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100 font-semibold"
+            >
+              <Printer size={14} className="mr-1.5" />
+              Print School Pitch Dossier
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -194,7 +213,17 @@ export default function SuperAdminDashboard() {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs font-medium text-gray-500 uppercase">Students</p>
-              <p className="text-2xl font-bold text-gray-900 mt-1">{stats.totalStudents.toLocaleString()}</p>
+              <p className="text-2xl font-bold text-gray-900 mt-1">
+                {(impactLedger?.lifetimeStudentsServed ?? stats.totalStudents).toLocaleString()}
+              </p>
+              {impactLedger && impactLedger.archivedStudents > 0 ? (
+                <p className="text-[11px] text-emerald-700 font-semibold mt-0.5 flex items-center gap-1">
+                  <Award size={11} />
+                  {stats.totalStudents} active • {impactLedger.archivedStudents} graduated
+                </p>
+              ) : (
+                <p className="text-[11px] text-gray-500 mt-0.5">Active enrolled roster</p>
+              )}
             </div>
             <Users className="text-emerald-600" size={26} />
           </div>

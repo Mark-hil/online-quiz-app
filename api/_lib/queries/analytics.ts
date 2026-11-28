@@ -370,6 +370,12 @@ export async function purgeTestData(options: {
     const report: Record<string, any> = {};
 
     if (options.purgeAttempts) {
+      try {
+        await sql`DELETE FROM extension_requests`;
+      } catch {}
+      try {
+        await sql`DELETE FROM quiz_attempt_questions`;
+      } catch {}
       const answersDeleted = await sql`DELETE FROM student_answers RETURNING id`;
       const attemptsDeleted = await sql`DELETE FROM quiz_attempts RETURNING id`;
       report.answersDeleted = (answersDeleted as any[]).length;
@@ -392,6 +398,56 @@ export async function purgeTestData(options: {
     }
 
     if (options.deleteStudentAccounts) {
+      try {
+        await sql`
+          UPDATE audit_logs
+          SET user_id = NULL
+          WHERE user_id IN (SELECT id FROM profiles WHERE role = 'student')
+        `;
+      } catch {}
+      try {
+        await sql`
+          DELETE FROM quiz_session_students
+          WHERE student_id IN (SELECT id FROM profiles WHERE role = 'student')
+        `;
+      } catch {}
+      try {
+        await sql`
+          DELETE FROM extension_requests
+          WHERE requested_by IN (SELECT id FROM profiles WHERE role = 'student')
+             OR attempt_id IN (
+               SELECT qa.id FROM quiz_attempts qa
+               JOIN profiles p ON qa.student_id = p.id
+               WHERE p.role = 'student'
+             )
+        `;
+      } catch {}
+      try {
+        await sql`
+          DELETE FROM student_answers
+          WHERE attempt_id IN (
+            SELECT qa.id FROM quiz_attempts qa
+            JOIN profiles p ON qa.student_id = p.id
+            WHERE p.role = 'student'
+          )
+        `;
+      } catch {}
+      try {
+        await sql`
+          DELETE FROM quiz_attempt_questions
+          WHERE attempt_id IN (
+            SELECT qa.id FROM quiz_attempts qa
+            JOIN profiles p ON qa.student_id = p.id
+            WHERE p.role = 'student'
+          )
+        `;
+      } catch {}
+      try {
+        await sql`
+          DELETE FROM quiz_attempts
+          WHERE student_id IN (SELECT id FROM profiles WHERE role = 'student')
+        `;
+      } catch {}
       const studentsDeleted = await sql`
         DELETE FROM profiles 
         WHERE role = 'student' 

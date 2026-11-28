@@ -9,6 +9,10 @@ import {
   AlertTriangle,
   Shield,
   ArrowLeft,
+  Download,
+  Printer,
+  FileSpreadsheet,
+  FileJson,
 } from 'lucide-react';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
@@ -19,6 +23,15 @@ import Modal from '../../components/ui/Modal';
 import Pagination from '../../components/ui/Pagination';
 import { db } from '../../lib/database';
 import { sanitizeQuestionText } from '../../utils/textSanitizer';
+import {
+  exportAcademicBroadsheetCSV,
+  printAcademicDossierReport,
+  getLetterGrade,
+  parseNumericScore,
+  AcademicCandidateRow,
+  AcademicCourseMetadata,
+} from '../../utils/academicExportUtils';
+import { pdfExporter, StudentResultPDF } from '../../utils/pdfExport';
 
 interface QuizRow {
   id: string;
@@ -80,6 +93,10 @@ export default function QuizzesOversight() {
   const [studentAnswers, setStudentAnswers] = useState<any[]>([]);
   const [inspectorLoading, setInspectorLoading] = useState(false);
 
+  // Export state
+  const [exportingMaster, setExportingMaster] = useState(false);
+  const [exportingQuizId, setExportingQuizId] = useState<string | null>(null);
+
   useEffect(() => {
     loadQuizzes();
   }, []);
@@ -113,12 +130,12 @@ export default function QuizzesOversight() {
 
       setAttempts(
         rawAttempts.map((a: any) => {
-          const student = profileMap.get(a.student_id);
+          const student = a.student_id ? profileMap.get(a.student_id) : null;
           return {
             ...a,
-            student_name: student?.name || 'Unknown Student',
-            student_email: student?.email || '',
-            student_index: student?.index_number || '',
+            student_name: student?.name || a.student_name_snapshot || 'Archived Student',
+            student_email: student?.email || a.student_email_snapshot || '',
+            student_index: student?.index_number || a.student_index_snapshot || '',
           };
         })
       );
@@ -218,6 +235,327 @@ export default function QuizzesOversight() {
     return map;
   }, [studentAnswers]);
 
+  const buildQuizMetadata = (quiz: QuizRow): AcademicCourseMetadata => ({
+    title: quiz.title || 'Examination',
+    subject: quiz.subject || 'General',
+    academic_year: `${new Date().getFullYear()}/${new Date().getFullYear() + 1}`,
+    semester: 'Official Record',
+    lecturer_name: quiz.lecturer_name || 'Faculty Lecturer',
+    lecturer_email: quiz.lecturer_email || '',
+    reviewer_name: 'Super Admin Oversight',
+    status: quiz.status || 'Verified',
+    submitted_at: quiz.published_at || quiz.created_at,
+  });
+
+  const handleQuickQuizBroadsheet = async (quiz: QuizRow, mode: 'csv' | 'print') => {
+    setExportingQuizId(quiz.id);
+    try {
+      const candidates = (await db.getDetailedQuizCandidatesForBroadsheet(quiz.id)) as AcademicCandidateRow[];
+      if (!candidates || candidates.length === 0) {
+        alert(`No completed submissions found for "${quiz.title}" yet.`);
+        return;
+      }
+      const meta = buildQuizMetadata(quiz);
+      if (mode === 'csv') {
+        exportAcademicBroadsheetCSV(meta, candidates);
+      } else {
+        printAcademicDossierReport(meta, candidates);
+      }
+    } catch (error) {
+      console.error('Error exporting quiz broadsheet:', error);
+      alert('Failed to generate broadsheet export.');
+    } finally {
+      setExportingQuizId(null);
+    }
+  };
+
+  const handleExportSelectedQuizBroadsheet = (mode: 'csv' | 'print') => {
+    if (!selectedQuiz) return;
+    if (filteredAttempts.length === 0) {
+      alert('No student submissions available to export.');
+      return;
+    }
+    const meta = buildQuizMetadata(selectedQuiz);
+    const candidates: AcademicCandidateRow[] = filteredAttempts.map((a) => ({
+      student_name: a.student_name || 'Unknown Student',
+      student_email: a.student_email || '',
+      index_number: a.student_index || 'N/A',
+      score: a.score ?? null,
+      status: a.status,
+      started_at: a.started_at,
+      submitted_at: a.submitted_at,
+      cheated: a.cheated,
+      cheating_reason: a.cheating_reason,
+      tab_switch_count: a.tab_switch_count,
+    }));
+
+    if (mode === 'csv') {
+      exportAcademicBroadsheetCSV(meta, candidates);
+    } else {
+      printAcademicDossierReport(meta, candidates);
+    }
+  };
+
+  const handleExportSelectedQuizDetailed = (format: 'csv' | 'json') => {
+    if (!selectedQuiz) return;
+    if (filteredAttempts.length === 0) {
+      alert('No student submissions available to export.');
+      return;
+    }
+
+    const rows = filteredAttempts.map((attempt) => {
+      const requiredQuestions =
+        Number(attempt.drawn_question_count) > 0
+          ? Number(attempt.drawn_question_count)
+          : selectedQuiz.is_dynamic_draw && Number(selectedQuiz.draw_question_count) > 0
+            ? Number(selectedQuiz.draw_question_count)
+            : selectedQuiz.fixed_question_count ?? 0;
+
+      const isCompleted =
+        attempt.status === 'submitted' ||
+        attempt.status === 'graded' ||
+        (attempt.score !== null && attempt.score !== undefined);
+
+      const totalMarks =
+        attempt.total_possible_marks ??
+        (Number(attempt.computed_total_marks) > 0 ? Number(attempt.computed_total_marks) : null) ??
+        (!selectedQuiz.is_dynamic_draw ? selectedQuiz.total_marks : requiredQuestions);
+
+      const rawMarks =
+        attempt.raw_score !== null && attempt.raw_score !== undefined
+          ? attempt.raw_score
+          : isCompleted && attempt.computed_raw_score !== null && attempt.computed_raw_score !== undefined
+            ? Number(attempt.computed_raw_score)
+            : isCompleted && attempt.score !== null && attempt.score !== undefined && totalMarks
+              ? Math.round((Number(attempt.score) / 100) * Number(totalMarks) * 100) / 100
+              : null;
+
+      const pct = parseNumericScore(attempt.score);
+      const { grade, remark, pass } = getLetterGrade(attempt.score);
+
+      let timeTakenMins = 'N/A';
+      if (attempt.started_at && attempt.submitted_at) {
+        const diff = (new Date(attempt.submitted_at).getTime() - new Date(attempt.started_at).getTime()) / 60000;
+        if (diff >= 0) timeTakenMins = `${diff.toFixed(1)} mins`;
+      }
+
+      return {
+        'Index Number': attempt.student_index || 'N/A',
+        'Student Name': attempt.student_name || 'Unknown Student',
+        'Student Email': attempt.student_email || 'N/A',
+        'Quiz Title': selectedQuiz.title,
+        'Subject': selectedQuiz.subject || 'General',
+        'Lecturer': selectedQuiz.lecturer_name || 'Unknown',
+        'Status': attempt.status,
+        'Questions Count': requiredQuestions,
+        'Raw Marks': rawMarks !== null ? rawMarks : 'Pending',
+        'Total Marks': totalMarks ?? 'N/A',
+        'Percentage (%)': pct !== null ? `${pct}%` : 'Pending',
+        'Letter Grade': grade,
+        'Academic Standing': pct !== null ? (pass ? `PASS (${remark})` : `FAIL (${remark})`) : 'Pending',
+        'Time Taken': timeTakenMins,
+        'Integrity Status': attempt.cheated ? 'FLAGGED' : 'CLEAN',
+        'Cheating Reason': attempt.cheating_reason || 'None',
+        'Tab Switches': attempt.tab_switch_count ?? 0,
+        'Started At': attempt.started_at ? new Date(attempt.started_at).toLocaleString() : 'N/A',
+        'Submitted At': attempt.submitted_at ? new Date(attempt.submitted_at).toLocaleString() : 'Not submitted',
+        'Attempt ID': attempt.id,
+      };
+    });
+
+    const cleanTitle = (selectedQuiz.title || 'Quiz').replace(/[^a-zA-Z0-9]/g, '_');
+    const timestamp = new Date().toISOString().slice(0, 10);
+
+    if (format === 'json') {
+      const jsonBlob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(jsonBlob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `Student_Results_${cleanTitle}_${timestamp}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      return;
+    }
+
+    const headers = Object.keys(rows[0]);
+    const csvContent =
+      '\uFEFF' +
+      [
+        headers.join(','),
+        ...rows.map((r) =>
+          headers
+            .map((h) => {
+              const val = String(r[h as keyof typeof r] ?? '');
+              return `"${val.replace(/"/g, '""')}"`;
+            })
+            .join(',')
+        ),
+      ].join('\n');
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Student_Results_${cleanTitle}_${timestamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportMasterPlatformResults = async (format: 'csv' | 'json') => {
+    setExportingMaster(true);
+    try {
+      const allAttempts = ((await db.getAllQuizAttemptsForExport()) as any[]) || [];
+      if (allAttempts.length === 0) {
+        alert('No student quiz attempts found in the system yet.');
+        return;
+      }
+
+      // Filter to matching filteredQuizzes if a search/status filter is active
+      const allowedQuizIds = new Set(filteredQuizzes.map((q) => q.id));
+      const scopedAttempts =
+        searchTerm.trim() || statusFilter !== 'all'
+          ? allAttempts.filter((a) => allowedQuizIds.has(a.quiz_id))
+          : allAttempts;
+
+      if (scopedAttempts.length === 0) {
+        alert('No student attempts match the currently filtered quizzes.');
+        return;
+      }
+
+      const rows = scopedAttempts.map((a) => {
+        const pct = parseNumericScore(a.score);
+        const { grade, remark, pass } = getLetterGrade(a.score);
+        const totalMarks =
+          a.is_dynamic_draw && Number(a.draw_question_count) > 0
+            ? Number(a.draw_question_count)
+            : Number(a.total_marks) || 0;
+        const rawScore =
+          pct !== null && totalMarks > 0
+            ? Math.round((pct / 100) * totalMarks * 100) / 100
+            : null;
+
+        return {
+          'Index Number': a.index_number || 'N/A',
+          'Student Name': a.student_name || 'Unknown Student',
+          'Student Email': a.student_email || 'N/A',
+          'Cohort / Session': a.cohort_session || 'Main Cohort',
+          'Quiz Title': a.quiz_title || 'Unknown Quiz',
+          'Subject': a.quiz_subject || 'General',
+          'Lecturer': a.lecturer_name || 'Faculty',
+          'Attempt Status': a.status || 'N/A',
+          'Raw Score': rawScore !== null ? rawScore : 'Pending',
+          'Total Marks': totalMarks,
+          'Percentage (%)': pct !== null ? `${pct}%` : 'Pending',
+          'Letter Grade': grade,
+          'Academic Standing': pct !== null ? (pass ? `PASS (${remark})` : `FAIL (${remark})`) : 'Pending',
+          'Proctoring Integrity': a.cheated ? `VIOLATION (${a.cheating_reason || 'Cheating Flagged'})` : 'Clean',
+          'Tab Switches': a.tab_switch_count ?? 0,
+          'Copy Attempts': a.copy_attempts ?? 0,
+          'Right Clicks': a.right_click_count ?? 0,
+          'Started At': a.started_at ? new Date(a.started_at).toLocaleString() : 'N/A',
+          'Submitted At': a.submitted_at ? new Date(a.submitted_at).toLocaleString() : 'Not submitted',
+          'Attempt ID': a.attempt_id,
+        };
+      });
+
+      const timestamp = new Date().toISOString().slice(0, 10);
+      if (format === 'json') {
+        const jsonBlob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(jsonBlob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `Master_Student_Results_${timestamp}.json`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        return;
+      }
+
+      const headers = Object.keys(rows[0]);
+      const csvContent =
+        '\uFEFF' +
+        [
+          headers.join(','),
+          ...rows.map((r) =>
+            headers
+              .map((h) => {
+                const val = String(r[h as keyof typeof r] ?? '');
+                return `"${val.replace(/"/g, '""')}"`;
+              })
+              .join(',')
+          ),
+        ].join('\n');
+
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `Master_Student_Results_${timestamp}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (error: any) {
+      console.error('Error exporting master platform results:', error);
+      alert(`Failed to export master student results: ${error?.message || 'Database connection error. Please try again.'}`);
+    } finally {
+      setExportingMaster(false);
+    }
+  };
+
+  const handleExportInspectedStudentPDF = () => {
+    if (!inspectedAttempt || !selectedQuiz) return;
+
+    const totalPossibleMarks =
+      inspectedAttempt.total_possible_marks ||
+      attemptQuestions.reduce((s, q) => s + Number(q.marks || 1), 0) ||
+      (!selectedQuiz.is_dynamic_draw ? selectedQuiz.total_marks : Number(selectedQuiz.draw_question_count) || 0);
+
+    const rawMarksObtained =
+      inspectedAttempt.raw_score ??
+      studentAnswers.reduce((s, a) => s + Number(a.marks_obtained || 0), 0);
+
+    const pct = parseNumericScore(inspectedAttempt.score) ?? 0;
+
+    const formattedAnswers = attemptQuestions.map((q) => {
+      const key = q.question_bank_id || q.question_id || q.id;
+      const ans = answerMap.get(key) || answerMap.get(q.question_id) || answerMap.get(q.question_bank_id);
+      return {
+        questionText: sanitizeQuestionText(q.question_text) || 'Question',
+        studentAnswer: ans?.answer_text ? sanitizeQuestionText(ans.answer_text) : 'No answer provided',
+        correctAnswer: q.correct_answer ? sanitizeQuestionText(q.correct_answer) : undefined,
+        marks: Number(q.marks || 1),
+        obtainedMarks: Number(ans?.marks_obtained ?? 0),
+        isCorrect: Boolean(ans?.is_correct),
+      };
+    });
+
+    const pdfData: StudentResultPDF = {
+      studentName: inspectedAttempt.student_name || 'Student',
+      studentEmail: inspectedAttempt.student_index
+        ? `${inspectedAttempt.student_index} (${inspectedAttempt.student_email || 'No email'})`
+        : inspectedAttempt.student_email || 'N/A',
+      quizTitle: selectedQuiz.title,
+      subject: selectedQuiz.subject || 'General',
+      score: rawMarksObtained,
+      totalMarks: totalPossibleMarks,
+      percentage: pct,
+      status: inspectedAttempt.status,
+      submittedAt: inspectedAttempt.submitted_at || inspectedAttempt.started_at || new Date().toISOString(),
+      cheated: inspectedAttempt.cheated,
+      cheatingReason: inspectedAttempt.cheating_reason,
+      tabSwitchCount: inspectedAttempt.tab_switch_count,
+      answers: formattedAnswers,
+    };
+
+    pdfExporter.exportStudentResult(pdfData);
+  };
+
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center py-24 space-y-3">
@@ -236,13 +574,39 @@ export default function QuizzesOversight() {
             Quizzes & Submissions Oversight
           </h1>
           <p className="text-sm text-gray-600 mt-0.5">
-            Read-only platform visibility into all quizzes, attempt statuses, and student submissions.
+            Platform visibility into all quizzes, attempt statuses, student submissions, and result exports.
           </p>
         </div>
-        <Badge variant="primary" className="inline-flex items-center gap-1.5 self-start sm:self-auto">
-          <Shield size={14} />
-          Read-Only Oversight
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {!selectedQuiz && (
+            <>
+              <Button
+                size="sm"
+                onClick={() => handleExportMasterPlatformResults('csv')}
+                disabled={exportingMaster}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                title="Download all student quiz results across the platform as CSV"
+              >
+                <FileSpreadsheet size={14} className="mr-1.5" />
+                {exportingMaster ? 'Exporting...' : 'Export All Results (CSV)'}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => handleExportMasterPlatformResults('json')}
+                disabled={exportingMaster}
+                title="Download all student quiz results as JSON"
+              >
+                <FileJson size={14} className="mr-1.5" />
+                Export JSON
+              </Button>
+            </>
+          )}
+          <Badge variant="primary" className="inline-flex items-center gap-1.5">
+            <Shield size={14} />
+            Super Admin Oversight
+          </Badge>
+        </div>
       </div>
 
       {!selectedQuiz ? (
@@ -321,14 +685,32 @@ export default function QuizzesOversight() {
                           </div>
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => openQuizSubmissions(quiz)}
-                          >
-                            <Users size={14} className="mr-1.5" />
-                            View Submissions
-                          </Button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => handleQuickQuizBroadsheet(quiz, 'csv')}
+                              disabled={exportingQuizId === quiz.id}
+                              title="Export Official Broadsheet (CSV)"
+                              className="p-1.5 text-gray-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors"
+                            >
+                              <Download size={15} />
+                            </button>
+                            <button
+                              onClick={() => handleQuickQuizBroadsheet(quiz, 'print')}
+                              disabled={exportingQuizId === quiz.id}
+                              title="Print / Save Official Grade Dossier (PDF)"
+                              className="p-1.5 text-gray-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                            >
+                              <Printer size={15} />
+                            </button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openQuizSubmissions(quiz)}
+                            >
+                              <Users size={14} className="mr-1.5" />
+                              View Submissions
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -356,7 +738,7 @@ export default function QuizzesOversight() {
       ) : (
         <>
           {/* Selected Quiz Submissions View */}
-          <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <Card className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <Button variant="outline" size="sm" onClick={() => setSelectedQuiz(null)}>
                 <ArrowLeft size={15} className="mr-1" />
@@ -373,14 +755,56 @@ export default function QuizzesOversight() {
                 </p>
               </div>
             </div>
-            <div className="w-full sm:w-64 relative">
-              <Search size={15} className="absolute left-3 top-3 text-gray-400" />
-              <Input
-                value={attemptSearch}
-                onChange={(e) => setAttemptSearch(e.target.value)}
-                placeholder="Filter students..."
-                className="pl-9"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                onClick={() => handleExportSelectedQuizBroadsheet('csv')}
+                disabled={filteredAttempts.length === 0}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                title="Download Official Broadsheet CSV for this quiz"
+              >
+                <Download size={14} className="mr-1.5" />
+                Broadsheet CSV
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => handleExportSelectedQuizBroadsheet('print')}
+                disabled={filteredAttempts.length === 0}
+                title="Generate Printable Official Academic Dossier (PDF)"
+              >
+                <Printer size={14} className="mr-1.5" />
+                Print Dossier
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => handleExportSelectedQuizDetailed('csv')}
+                disabled={filteredAttempts.length === 0}
+                title="Download detailed student submissions with raw marks and proctoring metrics"
+              >
+                <FileSpreadsheet size={14} className="mr-1.5" />
+                Detailed CSV
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => handleExportSelectedQuizDetailed('json')}
+                disabled={filteredAttempts.length === 0}
+                title="Download student submissions as JSON"
+              >
+                <FileJson size={14} className="mr-1.5" />
+                JSON
+              </Button>
+              <div className="w-full sm:w-56 relative">
+                <Search size={15} className="absolute left-3 top-3 text-gray-400" />
+                <Input
+                  value={attemptSearch}
+                  onChange={(e) => setAttemptSearch(e.target.value)}
+                  placeholder="Filter students..."
+                  className="pl-9"
+                />
+              </div>
             </div>
           </Card>
 
@@ -537,11 +961,23 @@ export default function QuizzesOversight() {
         size="lg"
       >
         <div className="space-y-4">
-          <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 flex items-center gap-2">
-            <Shield size={15} className="text-blue-600 flex-shrink-0" />
-            <span>
-              Read-only audit view. Answer editing and grade overrides are restricted to Lecturers and Academic Officers.
-            </span>
+          <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Shield size={15} className="text-blue-600 flex-shrink-0" />
+              <span>
+                Read-only audit view. Answer editing and grade overrides are restricted to Lecturers and Academic Officers.
+              </span>
+            </div>
+            {!inspectorLoading && inspectedAttempt && attemptQuestions.length > 0 && (
+              <Button
+                size="sm"
+                onClick={handleExportInspectedStudentPDF}
+                className="bg-blue-600 hover:bg-blue-700 text-white flex-shrink-0"
+              >
+                <Download size={13} className="mr-1.5" />
+                Download Script (PDF)
+              </Button>
+            )}
           </div>
 
           {!inspectorLoading && inspectedAttempt && (

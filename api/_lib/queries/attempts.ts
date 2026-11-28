@@ -518,38 +518,80 @@ export async function getLecturerAnswersForAnalytics(lecturerId: string) {
 }
 
 export async function getDetailedQuizCandidatesForBroadsheet(quizId: string) {
-  try {
-    return await sql`
-      SELECT 
-        qa.id as attempt_id,
-        qa.quiz_id,
-        qa.student_id,
-        qa.score::float as score,
-        qa.status,
-        qa.started_at,
-        qa.submitted_at,
-        qa.cheated,
-        qa.cheating_reason,
-        qa.tab_switch_count,
-        qa.copy_attempts,
-        qa.right_click_count,
-        p.name as student_name,
-        p.email as student_email,
-        p.index_number,
-        q.title as quiz_title,
-        q.subject as quiz_subject,
-        q.duration_minutes,
-        qs.session_name as cohort_session
-      FROM quiz_attempts qa
-      JOIN profiles p ON qa.student_id = p.id
-      JOIN quizzes q ON qa.quiz_id = q.id
-      LEFT JOIN quiz_session_students qss ON qss.student_id = qa.student_id
-      LEFT JOIN quiz_sessions qs ON qs.id = qss.session_id AND qs.quiz_id = qa.quiz_id
-      WHERE qa.quiz_id = ${quizId} AND qa.status IN ('submitted', 'graded', 'expired')
-      ORDER BY p.name ASC
-    `;
-  } catch (error) {
-    console.error('Error fetching broadsheet candidates:', error);
-    return [];
-  }
+  return await sql`
+    SELECT 
+      qa.id as attempt_id,
+      qa.quiz_id,
+      qa.student_id,
+      qa.score::float as score,
+      qa.status,
+      qa.started_at,
+      qa.submitted_at,
+      qa.cheated,
+      qa.cheating_reason,
+      qa.tab_switch_count,
+      qa.copy_attempts,
+      qa.right_click_count,
+      COALESCE(p.name, qa.student_name_snapshot, 'Archived Student') as student_name,
+      COALESCE(p.email, qa.student_email_snapshot, '') as student_email,
+      COALESCE(p.index_number, qa.student_index_snapshot, 'N/A') as index_number,
+      q.title as quiz_title,
+      q.subject as quiz_subject,
+      q.duration_minutes,
+      (
+        SELECT qs.session_name
+        FROM quiz_session_students qss
+        JOIN quiz_sessions qs ON qs.id = qss.session_id
+        WHERE qss.student_id = qa.student_id AND qs.quiz_id = qa.quiz_id
+        LIMIT 1
+      ) as cohort_session
+    FROM quiz_attempts qa
+    LEFT JOIN profiles p ON qa.student_id = p.id
+    JOIN quizzes q ON qa.quiz_id = q.id
+    WHERE qa.quiz_id = ${quizId} AND qa.status IN ('submitted', 'graded', 'expired')
+    ORDER BY COALESCE(p.name, qa.student_name_snapshot, 'Archived Student') ASC
+  `;
+}
+
+export async function getAllQuizAttemptsForExport(quizId?: string) {
+  return await sql`
+    SELECT
+      qa.id as attempt_id,
+      qa.quiz_id,
+      qa.student_id,
+      qa.score::float as score,
+      qa.status,
+      qa.started_at,
+      qa.submitted_at,
+      qa.graded_at,
+      qa.cheated,
+      qa.cheating_reason,
+      COALESCE(qa.tab_switch_count, 0) as tab_switch_count,
+      COALESCE(qa.copy_attempts, 0) as copy_attempts,
+      COALESCE(qa.right_click_count, 0) as right_click_count,
+      COALESCE(p.name, qa.student_name_snapshot, 'Archived Student') as student_name,
+      COALESCE(p.email, qa.student_email_snapshot, '') as student_email,
+      COALESCE(p.index_number, qa.student_index_snapshot, 'N/A') as index_number,
+      q.title as quiz_title,
+      q.subject as quiz_subject,
+      q.duration_minutes,
+      q.total_marks,
+      q.is_dynamic_draw,
+      q.draw_question_count,
+      lp.name as lecturer_name,
+      (
+        SELECT qs.session_name
+        FROM quiz_session_students qss
+        JOIN quiz_sessions qs ON qs.id = qss.session_id
+        WHERE qss.student_id = qa.student_id AND qs.quiz_id = qa.quiz_id
+        LIMIT 1
+      ) as cohort_session
+    FROM quiz_attempts qa
+    LEFT JOIN profiles p ON qa.student_id = p.id
+    JOIN quizzes q ON qa.quiz_id = q.id
+    LEFT JOIN profiles lp ON q.lecturer_id = lp.id
+    WHERE (${quizId || null}::uuid IS NULL OR qa.quiz_id = ${quizId || null}::uuid)
+    ORDER BY COALESCE(qa.submitted_at, qa.started_at) DESC
+    LIMIT 2500
+  `;
 }

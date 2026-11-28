@@ -98,21 +98,21 @@ export default function Submissions() {
     setQuizzes(quizzesData as Quiz[]);
 
     // Get unique student IDs and fetch their profiles in batch
-    const studentIds = [...new Set(allAttempts.map((a: any) => a.student_id))];
-    const profiles = await db.getProfilesByIds(studentIds);
+    const studentIds = [...new Set(allAttempts.map((a: any) => a.student_id).filter(Boolean))];
+    const profiles = studentIds.length > 0 ? await db.getProfilesByIds(studentIds) : [];
     const profileMap = new Map(profiles.map((p: any) => [p.id, p]));
 
-    // Format attempts
+    // Format attempts (falling back to snapshotted student identity if the student profile was later deleted/graduated)
     const formatted = allAttempts.map((attempt: any) => {
       // Get student profile
-      const studentProfile = profileMap.get(attempt.student_id);
+      const studentProfile = attempt.student_id ? profileMap.get(attempt.student_id) : null;
       // Get quiz info
       const quiz = quizzesData.find(q => q.id === attempt.quiz_id);
       
       return {
         ...attempt,
-        student_name: studentProfile?.name || 'Unknown',
-        index_number: studentProfile?.index_number || 'N/A',
+        student_name: studentProfile?.name || attempt.student_name_snapshot || 'Archived Student',
+        index_number: studentProfile?.index_number || attempt.student_index_snapshot || 'N/A',
         quiz_title: quiz?.title || 'Unknown',
         quiz_total_marks: getEffectiveQuizTotalMarks(quiz),
       };
@@ -121,7 +121,8 @@ export default function Submissions() {
     // Remove in_progress attempts if a completed (submitted/graded) version exists for the same quiz+student
     const submissionMap = new Map<string, any>();
     for (const sub of formatted) {
-      const key = `${sub.quiz_id}:${sub.student_id}`;
+      const studentKey = sub.student_id || sub.index_number !== 'N/A' ? sub.index_number : sub.id;
+      const key = `${sub.quiz_id}:${studentKey}`;
       const existing = submissionMap.get(key);
       
       if (!existing) {

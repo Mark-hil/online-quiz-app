@@ -1,6 +1,7 @@
 import { jsonHandler, HttpError, readJsonBody } from '../../http.js';
 import { requireUser } from '../../session.js';
 import { sql } from '../../db.js';
+import { getClientIp } from '../../rateLimit.js';
 import type { ApiRequest, ApiResponse } from '../../types.js';
 
 export default jsonHandler(async (req: ApiRequest, _res: ApiResponse) => {
@@ -71,6 +72,28 @@ export default jsonHandler(async (req: ApiRequest, _res: ApiResponse) => {
 
     if (assignedSession.access_pin) {
       if (!session_pin || session_pin.trim() !== assignedSession.access_pin.trim()) {
+        try {
+          const clientIp = getClientIp(req);
+          const userAgent = (req.headers['user-agent'] as string) || null;
+          await sql`
+            INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address, user_agent)
+            VALUES (
+              ${user.id},
+              'EXAM_SESSION_PIN_FAILED',
+              'quiz_session',
+              ${assignedSession.id},
+              ${JSON.stringify({
+                quiz_id,
+                quiz_title: quiz.title,
+                session_name: assignedSession.session_name,
+              })},
+              ${clientIp},
+              ${userAgent}
+            )
+          `;
+        } catch {
+          // Ignore audit error
+        }
         throw new HttpError(401, 'Invalid session PIN required to access this exam room');
       }
     }
@@ -165,11 +188,34 @@ export default jsonHandler(async (req: ApiRequest, _res: ApiResponse) => {
   }
 
   // 4. Create new attempt
+  const clientIp = getClientIp(req);
+  const userAgent = (req.headers['user-agent'] as string) || null;
   const [newAttempt] = await sql`
     INSERT INTO quiz_attempts (quiz_id, student_id, started_at, status, user_agent)
-    VALUES (${quiz_id}, ${user.id}, NOW(), 'in_progress', ${req.headers['user-agent'] || null})
+    VALUES (${quiz_id}, ${user.id}, NOW(), 'in_progress', ${userAgent})
     RETURNING *
   `;
+
+  try {
+    await sql`
+      INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address, user_agent)
+      VALUES (
+        ${user.id},
+        'EXAM_STARTED',
+        'quiz_attempt',
+        ${newAttempt.id},
+        ${JSON.stringify({
+          quiz_id,
+          quiz_title: quiz.title,
+          session_name: assignedSession?.session_name || 'Main Cohort',
+        })},
+        ${clientIp},
+        ${userAgent}
+      )
+    `;
+  } catch {
+    // Non-fatal
+  }
 
   // 5. Select or draw questions
   let rawQuestions: any[] = [];

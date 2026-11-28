@@ -1,4 +1,4 @@
-import { Users, GraduationCap, BookOpen, ShieldCheck } from 'lucide-react';
+import { Users, GraduationCap, BookOpen, ShieldCheck, Award } from 'lucide-react';
 import Card from '../../../../components/ui/Card';
 import { UserStats, UserTab } from '../types';
 
@@ -6,9 +6,17 @@ interface UserStatsCardsProps {
   stats: UserStats;
   activeTab: UserTab;
   onSelectTab: (tab: UserTab) => void;
+  lifetimeStudentsServed?: number;
+  archivedStudentsCount?: number;
 }
 
-export default function UserStatsCards({ stats, activeTab, onSelectTab }: UserStatsCardsProps) {
+export default function UserStatsCards({
+  stats,
+  activeTab,
+  onSelectTab,
+  lifetimeStudentsServed,
+  archivedStudentsCount = 0,
+}: UserStatsCardsProps) {
   const cards = [
     {
       tab: 'all' as UserTab,
@@ -75,7 +83,19 @@ export default function UserStatsCards({ stats, activeTab, onSelectTab }: UserSt
                 <Icon size={22} className={c.iconColor} />
               </div>
             </div>
-            <p className="text-xs text-gray-500 mt-3 truncate">{c.description}</p>
+            {c.tab === 'students' && lifetimeStudentsServed !== undefined && (lifetimeStudentsServed > stats.students || archivedStudentsCount > 0) ? (
+              <div className="mt-2.5 pt-2 border-t border-emerald-100 flex items-center justify-between text-xs">
+                <span className="inline-flex items-center gap-1 font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                  <Award size={12} className="text-emerald-600" />
+                  Lifetime Served: {lifetimeStudentsServed.toLocaleString()}
+                </span>
+                <span className="text-[11px] text-gray-500">
+                  {archivedStudentsCount.toLocaleString()} graduated
+                </span>
+              </div>
+            ) : (
+              <p className="text-xs text-gray-500 mt-3 truncate">{c.description}</p>
+            )}
           </Card>
         );
       })}

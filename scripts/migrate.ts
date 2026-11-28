@@ -331,6 +331,59 @@ async function runMigrations() {
     console.log('- Note: Duplicate attempt reconciliation / unique index:', err.message);
   }
 
+  // 18. Snapshot Student Identity on Quiz Attempts so Completed Submissions Survive Student Account Deletion
+  try {
+    await sql`
+      ALTER TABLE quiz_attempts
+      ADD COLUMN IF NOT EXISTS student_name_snapshot text,
+      ADD COLUMN IF NOT EXISTS student_email_snapshot text,
+      ADD COLUMN IF NOT EXISTS student_index_snapshot text
+    `;
+    await sql`
+      ALTER TABLE quiz_attempts
+      ALTER COLUMN student_id DROP NOT NULL
+    `;
+    // Replace ON DELETE CASCADE foreign key on quiz_attempts.student_id with ON DELETE SET NULL
+    await sql`
+      DO $$
+      DECLARE
+        fk_name text;
+      BEGIN
+        FOR fk_name IN
+          SELECT tc.constraint_name
+          FROM information_schema.table_constraints tc
+          JOIN information_schema.key_column_usage kcu
+            ON tc.constraint_name = kcu.constraint_name
+           AND tc.table_schema = kcu.table_schema
+          WHERE tc.table_name = 'quiz_attempts'
+            AND tc.constraint_type = 'FOREIGN KEY'
+            AND kcu.column_name = 'student_id'
+        LOOP
+          EXECUTE format('ALTER TABLE quiz_attempts DROP CONSTRAINT IF EXISTS %I', fk_name);
+        END LOOP;
+      END $$;
+    `;
+    await sql`
+      ALTER TABLE quiz_attempts
+      ADD CONSTRAINT quiz_attempts_student_id_fkey
+      FOREIGN KEY (student_id) REFERENCES profiles(id) ON DELETE SET NULL
+    `;
+    // Backfill snapshot columns for all existing attempts
+    await sql`
+      UPDATE quiz_attempts qa
+      SET
+        student_name_snapshot = COALESCE(qa.student_name_snapshot, p.name),
+        student_email_snapshot = COALESCE(qa.student_email_snapshot, p.email),
+        student_index_snapshot = COALESCE(qa.student_index_snapshot, p.index_number)
+      FROM profiles p
+      WHERE qa.student_id = p.id
+        AND (qa.student_name_snapshot IS NULL OR qa.student_email_snapshot IS NULL)
+    `;
+    console.log('✓ quiz_attempts student identity snapshot columns and ON DELETE SET NULL constraint verified');
+  } catch (err: any) {
+    console.log('- Note: quiz_attempts snapshot columns:', err.message);
+  }
+
   console.log('--- Database Migrations Completed Successfully ---');
 }
 

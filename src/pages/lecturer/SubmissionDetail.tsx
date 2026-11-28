@@ -72,8 +72,10 @@ export default function SubmissionDetail() {
     }
 
     if (attemptData && user) {
-      // Get student profile
-      const studentProfile = await db.getProfile(attemptData.student_id);
+      // Get student profile (or fall back to snapshotted identity if student account was later deleted/graduated)
+      const studentProfile = attemptData.student_id
+        ? await db.getProfile(attemptData.student_id)
+        : null;
       
       // Use the quiz we already found
       const quiz = foundQuiz;
@@ -109,7 +111,10 @@ export default function SubmissionDetail() {
       const formatted: SubmissionDetail = {
         attempt: {
           ...attemptData,
-          student_name: studentProfile?.name || 'Unknown',
+          student_name:
+            studentProfile?.name ||
+            (attemptData as any).student_name_snapshot ||
+            'Archived Student',
           quiz_title: quiz?.title || 'Unknown',
           total_possible_marks: totalPossibleMarks,
         } as QuizAttempt & { student_name: string; quiz_title: string; total_possible_marks: number },

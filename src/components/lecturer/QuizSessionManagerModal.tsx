@@ -41,6 +41,9 @@ export default function QuizSessionManagerModal({
 
   // Assessment Sizing & Pool Feasibility State
   const [bankCount, setBankCount] = useState<number | null>(null);
+  const [totalCourseBankCount, setTotalCourseBankCount] = useState<number | null>(null);
+  const [categoryScopeName, setCategoryScopeName] = useState<string | null>(null);
+  const [fixedQuestionsCount, setFixedQuestionsCount] = useState<number | null>(null);
   const [drawQuestionCount, setDrawQuestionCount] = useState<number>(quiz?.draw_question_count || 25);
   const [hasMultipleSessions, setHasMultipleSessions] = useState<boolean>(quiz?.has_multiple_sessions ?? true);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
@@ -72,14 +75,67 @@ export default function QuizSessionManagerModal({
   useEffect(() => {
     if (isOpen && quiz) {
       loadSessions();
-      setDrawQuestionCount(quiz.draw_question_count || 25);
       setHasMultipleSessions(quiz.has_multiple_sessions ?? true);
+
+      // Check if this quiz has fixed questions curated/picked from bank
+      db.getQuestions(quiz.id)
+        .then((qs) => {
+          const count = Array.isArray(qs) ? qs.length : 0;
+          setFixedQuestionsCount(count);
+          if (count > 0 && !quiz.is_dynamic_draw) {
+            setDrawQuestionCount(count);
+          } else {
+            setDrawQuestionCount(quiz.draw_question_count || 25);
+          }
+        })
+        .catch((e) => {
+          console.warn('Could not load quiz questions:', e);
+          setDrawQuestionCount(quiz.draw_question_count || 25);
+        });
+
       if (quiz.course_id) {
         db.getQuestionBankQuestions(quiz.course_id, { status: 'active' })
-          .then(res => setBankCount(res.length))
+          .then(res => {
+            setTotalCourseBankCount(res.length);
+
+            // Determine if quiz has a specific category filter
+            let catList: string[] = [];
+            if (quiz.bank_category_filter && quiz.bank_category_filter !== 'all') {
+              const raw = quiz.bank_category_filter;
+              if (Array.isArray(raw)) {
+                catList = (raw as any[]).map((c) => String(c).trim().toUpperCase()).filter(Boolean);
+              } else if (typeof raw === 'string') {
+                const str = raw.trim();
+                if (str.startsWith('[') && str.endsWith(']')) {
+                  try {
+                    catList = JSON.parse(str).map((c: any) => String(c).trim().toUpperCase()).filter(Boolean);
+                  } catch {
+                    catList = str.split(',').map((c) => c.trim().toUpperCase()).filter(Boolean);
+                  }
+                } else {
+                  catList = str.split(',').map((c) => c.trim().toUpperCase()).filter(Boolean);
+                }
+              }
+            }
+
+            if (catList.length > 0) {
+              const scoped = res.filter((q) => {
+                const prefix = (q.category_prefix || '').trim().toUpperCase();
+                const cat = (q.category || '').trim().toUpperCase();
+                return catList.includes(prefix) || catList.includes(cat);
+              });
+              setBankCount(scoped.length);
+              setCategoryScopeName(catList.join(', '));
+            } else {
+              setBankCount(res.length);
+              setCategoryScopeName(null);
+            }
+          })
           .catch(e => console.warn('Could not load bank count:', e));
       } else {
         setBankCount(null);
+        setTotalCourseBankCount(null);
+        setCategoryScopeName(null);
       }
     }
   }, [isOpen, quiz]);
@@ -340,16 +396,24 @@ export default function QuizSessionManagerModal({
     }
   };
 
+  const isFixedSetQuiz = Boolean(
+    !quiz?.is_dynamic_draw && (fixedQuestionsCount === null ? (quiz?.questions?.length || quiz?.total_marks) : fixedQuestionsCount > 0)
+  );
+
   const handleUpdateCohortSettings = async () => {
     if (!quiz) return;
     setIsSavingSettings(true);
     try {
-      const effectiveCount = Number(drawQuestionCount) || 25;
+      const isFixed = isFixedSetQuiz;
+      const effectiveCount = isFixed
+        ? (fixedQuestionsCount || quiz.total_marks || 25)
+        : (Number(drawQuestionCount) || 25);
+
       await db.updateQuiz(quiz.id, {
         has_multiple_sessions: hasMultipleSessions,
         draw_question_count: effectiveCount,
         total_marks: effectiveCount,
-        is_dynamic_draw: true
+        is_dynamic_draw: !isFixed
       });
       setSaveSuccessMessage(true);
       setTimeout(() => setSaveSuccessMessage(false), 3000);
@@ -444,7 +508,9 @@ export default function QuizSessionManagerModal({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
             <div className="flex items-center gap-2">
               <Layers className="text-indigo-600" size={18} />
-              <h5 className="font-bold text-gray-900 text-sm">Question Sampling & Cohort Partition Settings</h5>
+              <h5 className="font-bold text-gray-900 text-sm">
+                {isFixedSetQuiz ? 'Curated Exam Sizing & Cohort Settings' : 'Question Sampling & Cohort Partition Settings'}
+              </h5>
             </div>
             <div className="flex items-center gap-3">
               {saveSuccessMessage && (
@@ -460,7 +526,7 @@ export default function QuizSessionManagerModal({
                 className="text-xs text-indigo-700 border-indigo-300 hover:bg-indigo-50 flex items-center gap-1 font-semibold"
               >
                 <Save size={13} />
-                <span>{isSavingSettings ? 'Saving...' : 'Save Question Count'}</span>
+                <span>{isSavingSettings ? 'Saving...' : 'Save Settings'}</span>
               </Button>
             </div>
           </div>
@@ -483,50 +549,91 @@ export default function QuizSessionManagerModal({
               </label>
             </div>
 
-            {/* Question Draw Count Input */}
+            {/* Question Count Display / Input */}
             <div className="p-3 bg-gray-50 rounded-lg border border-gray-200 space-y-1.5">
               <label className="font-semibold text-gray-800 flex items-center justify-between">
-                <span>Questions to Answer per Candidate:</span>
-                <span className="text-indigo-600 font-mono font-bold text-sm">{drawQuestionCount}</span>
+                <span>{isFixedSetQuiz ? 'Fixed Exam Questions:' : 'Questions to Answer per Candidate:'}</span>
+                <span className="text-indigo-600 font-mono font-bold text-sm">
+                  {isFixedSetQuiz ? (fixedQuestionsCount ?? quiz.total_marks ?? drawQuestionCount) : drawQuestionCount}
+                </span>
               </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min="1"
-                  max={bankCount ? bankCount : 200}
-                  value={drawQuestionCount}
-                  onChange={(e) => setDrawQuestionCount(Math.max(1, parseInt(e.target.value) || 1))}
-                  className="w-24 px-2 py-1 border border-gray-300 rounded text-xs font-mono font-bold bg-white"
-                />
-                <span className="text-[11px] text-gray-500">questions drawn per student attempt</span>
-              </div>
+              {isFixedSetQuiz ? (
+                <p className="text-[11px] text-gray-500">
+                  Fixed question set curated by lecturer ({fixedQuestionsCount ?? quiz.total_marks} questions)
+                </p>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    max={bankCount ? bankCount : 200}
+                    value={drawQuestionCount}
+                    onChange={(e) => setDrawQuestionCount(Math.max(1, parseInt(e.target.value) || 1))}
+                    className="w-24 px-2 py-1 border border-gray-300 rounded text-xs font-mono font-bold bg-white"
+                  />
+                  <span className="text-[11px] text-gray-500">questions drawn per student attempt</span>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Live Pool Feasibility Audit */}
-          {bankCount !== null && (
-            <div className={`p-3 rounded-lg border text-xs flex items-start gap-2.5 ${
-              isSufficient ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-300 text-amber-900'
-            }`}>
-              {isSufficient ? (
-                <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
-              ) : (
-                <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
-              )}
-              <div className="flex-1">
-                <div className="font-bold">
-                  {isSufficient
-                    ? `Pool Feasibility Verified (${sessions.length} Scheduled Sessions · Zero Overlap)`
-                    : `Pool Shortfall Warning (${sessions.length} Scheduled Sessions)`}
-                </div>
-                <p className="mt-0.5 text-[11px] opacity-90">
-                  Course Question Bank contains <strong>{bankCount} active questions</strong>. Across {sessionCount} scheduled {sessionCount === 1 ? 'session' : 'sessions'}, each session receives <strong>{availablePerSession} unique questions</strong>. 
-                  {isSufficient
-                    ? ` Candidates drawing ${drawQuestionCount} questions are 100% leak-proof across cohorts.`
-                    : ` Candidates require ${drawQuestionCount} questions, but sessions only have ${availablePerSession} unique questions available.`}
-                </p>
+          {/* Conditional Audit: Fixed vs Dynamic */}
+          {isFixedSetQuiz ? (
+            <div className="p-3.5 rounded-xl border border-blue-200 bg-blue-50/70 text-blue-900 text-xs space-y-1.5">
+              <div className="flex items-center justify-between font-bold">
+                <span className="flex items-center gap-1.5 text-blue-950">
+                  <CheckCircle2 size={16} className="text-blue-600" />
+                  Curated Fixed Question Set ({fixedQuestionsCount ?? quiz.total_marks} Questions Picked from Bank)
+                </span>
+                <Badge variant="info">Fixed Questions</Badge>
               </div>
+              <p className="text-[11px] text-blue-800">
+                The lecturer selected a fixed set of <strong>{fixedQuestionsCount ?? quiz.total_marks} questions</strong> from the question bank for this quiz. All candidates across all <strong>{sessionCount} scheduled {sessionCount === 1 ? 'sitting' : 'sittings'}</strong> will answer these exact questions (with individual question and option order randomized per candidate).
+              </p>
+              {sessionCount > 1 && (
+                <div className="p-2 bg-amber-50/90 border border-amber-200 rounded-lg text-amber-900 text-[11px] flex items-start gap-2 mt-1">
+                  <AlertTriangle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Cohort Shared Content Notice:</strong> Because this quiz uses a fixed set of questions rather than dynamic pool sampling, all cohorts receive the same {fixedQuestionsCount ?? quiz.total_marks} questions. Zero-overlap leak-proofing is only applicable when creating a quiz with <em>Dynamic Balanced Bank Draw (Mode B)</em>.
+                  </div>
+                </div>
+              )}
             </div>
+          ) : (
+            /* Live Pool Feasibility Audit for Dynamic Draw */
+            bankCount !== null && (
+              <div className={`p-3 rounded-lg border text-xs flex items-start gap-2.5 ${
+                isSufficient ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-300 text-amber-900'
+              }`}>
+                {isSufficient ? (
+                  <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                )}
+                <div className="flex-1">
+                  <div className="font-bold">
+                    {isSufficient
+                      ? `Pool Feasibility Verified (${sessions.length} Scheduled Sessions · Zero Overlap)`
+                      : `Pool Shortfall Warning (${sessions.length} Scheduled Sessions)`}
+                  </div>
+                  <p className="mt-0.5 text-[11px] opacity-90">
+                    {categoryScopeName ? (
+                      <>
+                        Course Question Bank contains <strong>{bankCount} active questions in category &quot;{categoryScopeName}&quot;</strong> (out of {totalCourseBankCount} total across all categories).
+                      </>
+                    ) : (
+                      <>
+                        Course Question Bank contains <strong>{bankCount} active questions</strong>.
+                      </>
+                    )}{' '}
+                    Across {sessionCount} scheduled {sessionCount === 1 ? 'session' : 'sessions'}, each session receives <strong>{availablePerSession} unique questions</strong>. 
+                    {isSufficient
+                      ? ` Candidates drawing ${drawQuestionCount} questions are 100% leak-proof across cohorts.`
+                      : ` Candidates require ${drawQuestionCount} questions, but sessions only have ${availablePerSession} unique questions available${categoryScopeName ? ' in this category' : ''}.`}
+                  </p>
+                </div>
+              </div>
+            )
           )}
         </div>
 

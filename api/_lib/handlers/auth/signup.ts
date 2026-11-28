@@ -123,6 +123,24 @@ export default jsonHandler(async (req: ApiRequest, res: ApiResponse) => {
   // Clear rate limit for this email on successful account creation
   await resetRateLimit(`rl:signup:id:${cleanEmail}`);
 
+  // If this student previously had preserved historical quiz submissions before a roster reset,
+  // automatically re-link those preserved attempts back to their new student profile ID!
+  if (role === 'student' && row?.id) {
+    try {
+      await sql`
+        UPDATE quiz_attempts
+        SET student_id = ${row.id}
+        WHERE student_id IS NULL
+          AND (
+            LOWER(student_email_snapshot) = ${cleanEmail}
+            OR (${cleanIndex}::text IS NOT NULL AND LOWER(student_index_snapshot) = LOWER(${cleanIndex}))
+          )
+      `;
+    } catch {
+      // Ignore if snapshot columns are not yet present
+    }
+  }
+
   // Record audit trail event
   try {
     await sql`

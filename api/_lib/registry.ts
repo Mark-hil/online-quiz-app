@@ -106,6 +106,24 @@ export const registry: Record<string, MethodDefinition> = {
   },
   deleteUser: {
     handler: users.deleteUser,
+    allowedRoles: ['admin', 'super_admin'],
+    guard: (user, args) => {
+      args[1] = { id: user.id, role: user.role, email: user.email };
+    },
+  },
+  bulkDeleteUsers: {
+    handler: users.bulkDeleteUsers,
+    allowedRoles: ['admin', 'super_admin'],
+    guard: (user, args) => {
+      args[1] = { id: user.id, role: user.role, email: user.email };
+    },
+  },
+  getInstitutionalImpactLedger: {
+    handler: users.getInstitutionalImpactLedger,
+    allowedRoles: ADMIN_ROLES,
+  },
+  archiveAndDeleteAllStudents: {
+    handler: users.archiveAndDeleteAllStudents,
     allowedRoles: SUPER_ADMIN_ONLY,
     guard: (user, args) => {
       args[1] = { id: user.id, role: user.role, email: user.email };
@@ -705,6 +723,10 @@ export const registry: Record<string, MethodDefinition> = {
     handler: attempts.getDetailedQuizCandidatesForBroadsheet,
     allowedRoles: STAFF_ROLES,
   },
+  getAllQuizAttemptsForExport: {
+    handler: attempts.getAllQuizAttemptsForExport,
+    allowedRoles: ADMIN_ROLES,
+  },
 
   // ─── Audit, System Settings & Health ───────────────────────────────────
   createAuditLog: {
@@ -716,6 +738,18 @@ export const registry: Record<string, MethodDefinition> = {
   },
   getAuditLogs: {
     handler: audit.getAuditLogs,
+    allowedRoles: SUPER_ADMIN_ONLY,
+  },
+  getAuditLogsPaginated: {
+    handler: audit.getAuditLogsPaginated,
+    allowedRoles: SUPER_ADMIN_ONLY,
+  },
+  getLoginAttemptsPaginated: {
+    handler: audit.getLoginAttemptsPaginated,
+    allowedRoles: SUPER_ADMIN_ONLY,
+  },
+  getAuditSummaryStats: {
+    handler: audit.getAuditSummaryStats,
     allowedRoles: SUPER_ADMIN_ONLY,
   },
   getLoginAttempts: {

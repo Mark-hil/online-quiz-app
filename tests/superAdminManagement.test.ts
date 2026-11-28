@@ -2,7 +2,14 @@ import { describe, it, expect } from 'vitest';
 import { registry } from '../api/_lib/registry.js';
 import { HttpError } from '../api/_lib/http.js';
 import { validateRoleUpdate, validateUserDeletion, validatePasswordReset } from '../api/_lib/queries/users.js';
+import { classifyAuditAction } from '../api/_lib/queries/audit.js';
 import { computeAttemptKpis } from '../src/pages/super-admin/analytics/metrics.js';
+import {
+  formatActionLabel,
+  getEventSeverity,
+  summarizeAuditDetails,
+  parseUserAgentSummary,
+} from '../src/pages/super-admin/AuditLogs.js';
 import type { SessionUser } from '../api/_lib/types.js';
 
 describe('Super Admin Server-Side Governance', () => {
@@ -62,8 +69,14 @@ describe('Super Admin Server-Side Governance', () => {
       ).toThrowError(/Super Admin accounts cannot be deleted/);
     });
 
-    it('allows super_admin to delete non-super_admin users', () => {
+    it('allows super_admin to delete non-super_admin users and allows admin to delete student accounts only', () => {
+      const studentTarget = { id: 'stu-1', role: 'student' };
       expect(() => validateUserDeletion(superAdmin, lecturerTarget)).not.toThrow();
+      expect(() => validateUserDeletion(superAdmin, studentTarget)).not.toThrow();
+      expect(() => validateUserDeletion({ id: 'adm-actor', role: 'admin' }, studentTarget)).not.toThrow();
+      expect(() =>
+        validateUserDeletion({ id: 'adm-actor', role: 'admin' }, lecturerTarget)
+      ).toThrowError(/Academic Officers can only delete student accounts/);
     });
   });
 
@@ -105,11 +118,18 @@ describe('Super Admin Server-Side Governance', () => {
       await entry.guard!(superAdmin, resetArgs);
       expect(resetArgs[2]).toEqual({ id: superAdmin.id, role: superAdmin.role, email: superAdmin.email });
     });
-    it('restricts updateUserRole, deleteUser, and createUserByAdmin to super_admin with actor guards', async () => {
-      for (const method of ['updateUserRole', 'deleteUser', 'createUserByAdmin'] as const) {
+    it('restricts updateUserRole and createUserByAdmin to super_admin, and allows admin/super_admin on deleteUser and bulkDeleteUsers with actor guards', async () => {
+      for (const method of ['updateUserRole', 'createUserByAdmin'] as const) {
         const entry = registry[method];
         expect(entry).toBeDefined();
         expect(entry.allowedRoles).toEqual(['super_admin']);
+        expect(typeof entry.guard).toBe('function');
+      }
+
+      for (const method of ['deleteUser', 'bulkDeleteUsers'] as const) {
+        const entry = registry[method];
+        expect(entry).toBeDefined();
+        expect(entry.allowedRoles).toEqual(['admin', 'super_admin']);
         expect(typeof entry.guard).toBe('function');
       }
 
@@ -121,14 +141,24 @@ describe('Super Admin Server-Side Governance', () => {
       await registry.deleteUser.guard!(superAdmin, delArgs);
       expect(delArgs[1]).toEqual({ id: superAdmin.id, role: superAdmin.role, email: superAdmin.email });
 
+      const bulkDelArgs: any[] = [['target-1', 'target-2']];
+      await registry.bulkDeleteUsers.guard!(superAdmin, bulkDelArgs);
+      expect(bulkDelArgs[1]).toEqual({ id: superAdmin.id, role: superAdmin.role, email: superAdmin.email });
+
       const createArgs: any[] = [{ name: 'A', email: 'a@b.com', role: 'admin', password: 'password123' }];
       await registry.createUserByAdmin.guard!(superAdmin, createArgs);
       expect(createArgs[1]).toEqual({ id: superAdmin.id, role: superAdmin.role, email: superAdmin.email });
     });
 
-    it('exposes getUserRoleStats and getUsersPaginated to ADMIN_ROLES', () => {
+    it('exposes getUserRoleStats, getUsersPaginated, and getInstitutionalImpactLedger to ADMIN_ROLES while restricting archiveAndDeleteAllStudents to SUPER_ADMIN_ONLY', async () => {
       expect(registry.getUserRoleStats.allowedRoles).toEqual(['moderator', 'admin', 'super_admin']);
       expect(registry.getUsersPaginated.allowedRoles).toEqual(['moderator', 'admin', 'super_admin']);
+      expect(registry.getInstitutionalImpactLedger.allowedRoles).toEqual(['moderator', 'admin', 'super_admin']);
+      expect(registry.archiveAndDeleteAllStudents.allowedRoles).toEqual(['super_admin']);
+
+      const clearArgs: any[] = [{ cohortLabel: '2026 Cohort', saveToLifetimeLedger: true, useUniqueCount: true }];
+      await registry.archiveAndDeleteAllStudents.guard!(superAdmin, clearArgs);
+      expect(clearArgs[1]).toEqual({ id: superAdmin.id, role: superAdmin.role, email: superAdmin.email });
     });
 
     it('enforces Separation of Duties: excludes super_admin from authoring quizzes or editing/taking submissions while preserving read oversight', () => {
@@ -189,6 +219,87 @@ describe('Super Admin Server-Side Governance', () => {
       expect(kpis.completionRate).toBe(91); // round(100/110 * 100)
       // Weighted avg = (80*90 + 50*10) / 100 = 77.0 (unweighted would have been 65.0)
       expect(kpis.overallAvgScore).toBe('77.0');
+    });
+  });
+
+  describe('Comprehensive Audit & Security Forensics Engine', () => {
+    it('restricts audit log queries strictly to super_admin', () => {
+      for (const method of [
+        'getAuditLogs',
+        'getAuditLogsPaginated',
+        'getLoginAttemptsPaginated',
+        'getAuditSummaryStats',
+        'getLoginAttempts',
+        'getFailedLoginAttempts',
+      ] as const) {
+        expect(registry[method]).toBeDefined();
+        expect(registry[method].allowedRoles).toEqual(['super_admin']);
+      }
+    });
+
+    it('classifies audit actions into domains, severities, and human-readable labels', () => {
+      expect(classifyAuditAction('USER_ROLE_CHANGED', 'user')).toEqual({
+        category: 'users',
+        severity: 'critical',
+        label: 'User Role Modified',
+      });
+
+      expect(classifyAuditAction('EXAM_TERMINATED_FOR_VIOLATION', 'quiz_attempt')).toEqual({
+        category: 'exams_proctoring',
+        severity: 'critical',
+        label: 'Exam Terminated (Violation)',
+      });
+
+      expect(classifyAuditAction('QUIZ_PUBLISHED', 'quiz')).toEqual({
+        category: 'quizzes_moderation',
+        severity: 'warning',
+        label: 'Exam Published',
+      });
+
+      expect(classifyAuditAction('BANK_QUESTIONS_BULK_IMPORTED', 'question_bank')).toEqual({
+        category: 'courses_bank',
+        severity: 'info',
+        label: 'Bank Questions Imported',
+      });
+
+      expect(classifyAuditAction('LOGIN', 'user')).toEqual({
+        category: 'auth',
+        severity: 'info',
+        label: 'User Login',
+      });
+    });
+
+    it('formats forensic details summaries and parses browser/OS user agents', () => {
+      expect(formatActionLabel('USER_PASSWORD_RESET_BY_ADMIN')).toBe('Admin Password Reset');
+      expect(getEventSeverity({ action: 'UNAUTHORIZED_RPC_ATTEMPT' })).toBe('critical');
+      expect(getEventSeverity({ action: 'SYSTEM_SETTING_UPDATED' })).toBe('warning');
+      expect(getEventSeverity({ action: 'EXAM_STARTED' })).toBe('info');
+
+      expect(
+        summarizeAuditDetails('USER_ROLE_CHANGED', {
+          targetUserName: 'Jane Doe',
+          targetUserEmail: 'jane@uni.edu',
+          previousRole: 'student',
+          newRole: 'lecturer',
+        })
+      ).toBe('Jane Doe: student → lecturer');
+
+      expect(
+        summarizeAuditDetails('QUIZ_SUBMITTED', {
+          quiz_title: 'Midterm Exam',
+          score: 88,
+          total_marks: 22,
+          possible_marks: 25,
+        })
+      ).toBe('Midterm Exam • Score: 88% (22/25 marks)');
+
+      expect(
+        parseUserAgentSummary('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0')
+      ).toBe('Chrome (Windows)');
+
+      expect(
+        parseUserAgentSummary('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) SEB/3.5')
+      ).toBe('Safe Exam Browser (macOS)');
     });
   });
 });

@@ -1,10 +1,10 @@
-import { Edit2, Trash2, Hash, Calendar, Mail, Lock, KeyRound } from 'lucide-react';
+import { Edit2, Trash2, Hash, Calendar, Mail, Lock, KeyRound, Copy, CheckCircle2, FileText } from 'lucide-react';
 import Card from '../../../../components/ui/Card';
 import Pagination from '../../../../components/ui/Pagination';
 import UserRoleBadge from './UserRoleBadge';
 import UserEmptyState from './UserEmptyState';
 import { User, UserRole } from '../types';
-import { canEditUserRole, canResetUserPassword } from '../utils/rolePolicy';
+import { canEditUserRole, canDeleteUser, canResetUserPassword } from '../utils/rolePolicy';
 
 interface StudentTableProps {
   students: User[];
@@ -13,8 +13,15 @@ interface StudentTableProps {
   onEdit: (user: User) => void;
   onDelete: (user: User) => void;
   onResetPassword?: (user: User) => void;
+  selectedUserIds?: Set<string>;
+  onToggleSelectUser?: (id: string) => void;
+  onToggleSelectAllPage?: () => void;
   hasFilters: boolean;
   onClearFilters: () => void;
+  archivedStudentsCount?: number;
+  cohortsCompleted?: number;
+  onViewCohortHistory?: () => void;
+  onPrintPitchDossier?: () => void;
   pagination?: {
     currentPage: number;
     totalPages: number;
@@ -32,8 +39,15 @@ export default function StudentTable({
   onEdit,
   onDelete,
   onResetPassword,
+  selectedUserIds,
+  onToggleSelectUser,
+  onToggleSelectAllPage,
   hasFilters,
   onClearFilters,
+  archivedStudentsCount = 0,
+  cohortsCompleted = 0,
+  onViewCohortHistory,
+  onPrintPitchDossier,
   pagination,
 }: StudentTableProps) {
   if (students.length === 0) {
@@ -43,10 +57,20 @@ export default function StudentTable({
           hasFilters={hasFilters}
           onClearFilters={onClearFilters}
           message={hasFilters ? undefined : 'No students found in the system yet.'}
+          archivedStudentsCount={archivedStudentsCount}
+          cohortsCompleted={cohortsCompleted}
+          onViewCohortHistory={onViewCohortHistory}
+          onPrintPitchDossier={onPrintPitchDossier}
         />
       </Card>
     );
   }
+
+  const actor = currentUserId ? { id: currentUserId, role: currentUserRole } : null;
+  const deletableStudents = students.filter((s) => canDeleteUser(actor, s).allowed);
+  const allPageSelected =
+    deletableStudents.length > 0 &&
+    Boolean(selectedUserIds && deletableStudents.every((s) => selectedUserIds.has(s.id)));
 
   return (
     <Card className="border border-gray-200 overflow-hidden p-0">
@@ -54,6 +78,18 @@ export default function StudentTable({
         <table className="w-full border-collapse">
           <thead>
             <tr className="bg-gray-50/80 border-b border-gray-200 text-left">
+              {onToggleSelectUser && (
+                <th className="py-3.5 pl-4 pr-2 w-10">
+                  <input
+                    type="checkbox"
+                    checked={allPageSelected}
+                    onChange={onToggleSelectAllPage}
+                    disabled={deletableStudents.length === 0}
+                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 h-4 w-4 cursor-pointer"
+                    title="Select all students on this page"
+                  />
+                </th>
+              )}
               <th className="py-3.5 px-4 text-xs font-semibold uppercase tracking-wider text-gray-600">
                 Student Details
               </th>
@@ -61,6 +97,12 @@ export default function StudentTable({
                 <span className="flex items-center gap-1.5">
                   <Hash size={14} className="text-gray-400" />
                   Index / Student ID
+                </span>
+              </th>
+              <th className="py-3.5 px-4 text-xs font-semibold uppercase tracking-wider text-gray-600">
+                <span className="flex items-center gap-1.5">
+                  <FileText size={14} className="text-gray-400" />
+                  Exam Activity
                 </span>
               </th>
               <th className="py-3.5 px-4 text-xs font-semibold uppercase tracking-wider text-gray-600">
@@ -87,16 +129,51 @@ export default function StudentTable({
                     .substring(0, 2)
                     .toUpperCase()
                 : 'ST';
+              const isSelected = Boolean(selectedUserIds?.has(student.id));
+              const deletePolicy = canDeleteUser(actor, student);
+              const attemptsCount = Number(student.attempts_count || 0);
+              const completedCount = Number(student.completed_attempts_count || 0);
 
               return (
-                <tr key={student.id} className="hover:bg-blue-50/30 transition-colors">
+                <tr
+                  key={student.id}
+                  className={`transition-colors ${
+                    isSelected
+                      ? 'bg-red-50/60 hover:bg-red-50'
+                      : student.is_duplicate
+                        ? 'bg-amber-50/30 hover:bg-amber-50/60'
+                        : 'hover:bg-blue-50/30'
+                  }`}
+                >
+                  {onToggleSelectUser && (
+                    <td className="py-3.5 pl-4 pr-2">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        disabled={!deletePolicy.allowed}
+                        onChange={() => onToggleSelectUser(student.id)}
+                        className="rounded border-gray-300 text-red-600 focus:ring-red-500 h-4 w-4 cursor-pointer"
+                      />
+                    </td>
+                  )}
                   <td className="py-3.5 px-4">
                     <div className="flex items-center gap-3">
                       <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-800 font-semibold text-xs flex items-center justify-center flex-shrink-0">
                         {initials}
                       </div>
                       <div>
-                        <div className="font-medium text-gray-900">{student.name}</div>
+                        <div className="font-medium text-gray-900 flex items-center gap-2 flex-wrap">
+                          <span>{student.name}</span>
+                          {student.is_duplicate && (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300"
+                              title={`Shares the same name or index number with ${(student.duplicate_count || 2) - 1} other account(s)`}
+                            >
+                              <Copy size={10} />
+                              Duplicate ({student.duplicate_count || 2})
+                            </span>
+                          )}
+                        </div>
                         <div className="text-xs text-gray-500 flex items-center gap-1 mt-0.5">
                           <Mail size={12} className="text-gray-400" />
                           {student.email}
@@ -114,6 +191,28 @@ export default function StudentTable({
                     )}
                   </td>
                   <td className="py-3.5 px-4">
+                    {completedCount > 0 ? (
+                      <span
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200"
+                        title="This student account has completed/graded exam attempts (Keep this account)"
+                      >
+                        <CheckCircle2 size={12} className="text-emerald-600" />
+                        {completedCount} Completed
+                      </span>
+                    ) : attemptsCount > 0 ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200">
+                        {attemptsCount} In Progress
+                      </span>
+                    ) : (
+                      <span
+                        className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-500 border border-gray-200"
+                        title="No exam attempts recorded on this account (Safe to delete if duplicate)"
+                      >
+                        0 Attempts
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-3.5 px-4">
                     <UserRoleBadge role={student.role} />
                   </td>
                   <td className="py-3.5 px-4 text-sm text-gray-600 whitespace-nowrap">
@@ -125,11 +224,10 @@ export default function StudentTable({
                   </td>
                   <td className="py-3.5 px-4 text-right">
                     {(() => {
-                      const actor = currentUserId ? { id: currentUserId, role: currentUserRole } : null;
                       const editPolicy = canEditUserRole(actor, student);
                       const resetPolicy = canResetUserPassword(actor, student);
 
-                      if (!editPolicy.allowed && !resetPolicy.allowed) {
+                      if (!editPolicy.allowed && !resetPolicy.allowed && !deletePolicy.allowed) {
                         return (
                           <div className="flex items-center justify-end">
                             <span
@@ -160,22 +258,22 @@ export default function StudentTable({
                             </button>
                           )}
                           {currentUserRole === 'super_admin' && editPolicy.allowed && (
-                            <>
-                              <button
-                                onClick={() => onEdit(student)}
-                                className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-md transition-colors"
-                                title="Change Role"
-                              >
-                                <Edit2 size={16} />
-                              </button>
-                              <button
-                                onClick={() => onDelete(student)}
-                                className="p-1.5 text-red-600 hover:text-red-800 hover:bg-red-50 rounded-md transition-colors"
-                                title="Delete Student"
-                              >
-                                <Trash2 size={16} />
-                              </button>
-                            </>
+                            <button
+                              onClick={() => onEdit(student)}
+                              className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-md transition-colors"
+                              title="Change Role"
+                            >
+                              <Edit2 size={16} />
+                            </button>
+                          )}
+                          {deletePolicy.allowed && (
+                            <button
+                              onClick={() => onDelete(student)}
+                              className="p-1.5 text-red-600 hover:text-red-800 hover:bg-red-50 rounded-md transition-colors"
+                              title="Delete Student Account"
+                            >
+                              <Trash2 size={16} />
+                            </button>
                           )}
                         </div>
                       );

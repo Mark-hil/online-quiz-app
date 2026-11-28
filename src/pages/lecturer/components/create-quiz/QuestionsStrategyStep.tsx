@@ -462,6 +462,114 @@ export const QuestionsStrategyStep: FC<QuestionsStrategyStepProps> = ({
                 </div>
               </div>
 
+              {/* Question Bank Category Filtering */}
+              <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                      Question Bank Category Scope
+                    </label>
+                    <p className="text-xs text-slate-500">
+                      Select a specific category (e.g. Midterm, CA) to draw questions exclusively from that category pool.
+                    </p>
+                  </div>
+                  {selectedPoolCategories.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectedPoolCategoriesChange([])}
+                      className="text-xs text-purple-600 hover:text-purple-800 font-bold cursor-pointer"
+                    >
+                      Reset to All
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {/* All Categories Pill */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectedPoolCategoriesChange([])}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 cursor-pointer ${
+                      selectedPoolCategories.length === 0
+                        ? 'bg-purple-600 text-white border-purple-600 shadow-xs font-bold'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>All Categories</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                      selectedPoolCategories.length === 0 ? 'bg-purple-800 text-white' : 'bg-slate-200 text-slate-700'
+                    }`}>
+                      {bankStats?.active || 0}
+                    </span>
+                  </button>
+
+                  {/* Course Categories Pills */}
+                  {courseCategories.map((c) => {
+                    const isSelected = selectedPoolCategories.includes(c.prefix);
+                    const count = bankStats?.categoryCounts?.[c.name]?.active ?? 0;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          const isAlready = selectedPoolCategories.includes(c.prefix);
+                          if (isAlready) {
+                            onSelectedPoolCategoriesChange(selectedPoolCategories.filter(p => p !== c.prefix));
+                          } else {
+                            onSelectedPoolCategoriesChange([...selectedPoolCategories, c.prefix]);
+                          }
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 cursor-pointer ${
+                          isSelected
+                            ? 'bg-purple-600 text-white border-purple-600 shadow-xs font-bold'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span>[{c.prefix}] {c.name}</span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                          isSelected ? 'bg-purple-800 text-white' : 'bg-slate-200 text-slate-700'
+                        }`}>
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {/* General / Uncategorized Pill if general questions exist */}
+                  {(bankStats?.categoryCounts?.['General']?.active || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const isAlready = selectedPoolCategories.includes('uncategorized');
+                        if (isAlready) {
+                          onSelectedPoolCategoriesChange(selectedPoolCategories.filter(p => p !== 'uncategorized'));
+                        } else {
+                          onSelectedPoolCategoriesChange([...selectedPoolCategories, 'uncategorized']);
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 cursor-pointer ${
+                        selectedPoolCategories.includes('uncategorized')
+                          ? 'bg-purple-600 text-white border-purple-600 shadow-xs font-bold'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>General / Uncategorized</span>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                        selectedPoolCategories.includes('uncategorized') ? 'bg-purple-800 text-white' : 'bg-slate-200 text-slate-700'
+                      }`}>
+                        {bankStats?.categoryCounts?.['General']?.active || 0}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {selectedPoolCategories.length > 0 && (
+                  <div className="mt-2 pt-2 border-t border-slate-100 text-xs text-purple-900 font-medium">
+                    Restricting draw strictly to <strong>{selectedPoolCategories.length}</strong> selected {selectedPoolCategories.length === 1 ? 'category' : 'categories'}: {selectedPoolCategories.map(p => `[${p}]`).join(', ')}.
+                  </div>
+                )}
+              </div>
+
               {/* Course Question Bank Scope Selector */}
               {courses.length > 1 && (
                 <div className="p-4 bg-white rounded-xl border border-slate-200 space-y-2">

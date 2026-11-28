@@ -41,8 +41,15 @@ export function canDeleteUser(
   actor: { id: string; role: UserRole } | null | undefined,
   targetUser: User
 ): PolicyCheckResult {
+  if (!actor || (actor.role !== 'super_admin' && actor.role !== 'admin')) {
+    return {
+      allowed: false,
+      reason: 'Only an Admin or Super Admin can delete user accounts.',
+    };
+  }
+
   // 1. Cannot delete self
-  if (actor && actor.id === targetUser.id) {
+  if (actor.id === targetUser.id) {
     return {
       allowed: false,
       reason: 'Security restriction: You cannot delete your own account.',
@@ -55,6 +62,15 @@ export function canDeleteUser(
     return {
       allowed: false,
       reason: 'Protected account: Super Admin accounts cannot be deleted.',
+      badgeType: 'protected',
+    };
+  }
+
+  // 3. Academic Officers (admin) can only delete student accounts
+  if (actor.role === 'admin' && targetUser.role !== 'student') {
+    return {
+      allowed: false,
+      reason: 'Academic Officers can only delete student accounts.',
       badgeType: 'protected',
     };
   }

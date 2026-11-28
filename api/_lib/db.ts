@@ -24,18 +24,30 @@ const getFetch = () => globalThis.fetch;
 
 neonConfig.fetchFunction = async (url: any, options: any) => {
   const fetchFn = getFetch();
+  // Enforce identity encoding to prevent Node undici HTTP/2 UND_ERR_RES_CONTENT_LENGTH_MISMATCH
+  // on larger compressed JSON result sets from Neon serverless HTTP endpoint
+  const safeOptions = options
+    ? {
+        ...options,
+        headers: {
+          ...(options.headers || {}),
+          'accept-encoding': 'identity',
+        },
+      }
+    : options;
+
   let attempts = 0;
-  const maxAttempts = 3;
+  const maxAttempts = 4;
   while (attempts < maxAttempts) {
     try {
-      return await fetchFn(url, options);
+      return await fetchFn(url, safeOptions);
     } catch (err: any) {
       attempts++;
       if (attempts >= maxAttempts) throw err;
       console.warn(
-        `[Server NeonDB] Network request failed (${err?.message || err}). Retrying attempt ${attempts}/${maxAttempts}...`
+        `[Server NeonDB] Network request failed (${err?.cause?.code || err?.message || err}). Retrying attempt ${attempts}/${maxAttempts}...`
       );
-      await new Promise(resolve => setTimeout(resolve, attempts * 500));
+      await new Promise(resolve => setTimeout(resolve, attempts * 400));
     }
   }
 };

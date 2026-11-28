@@ -1,5 +1,4 @@
-import { Search, X, Filter } from 'lucide-react';
-import Card from '../../../../components/ui/Card';
+import { Search, X, Filter, Copy } from 'lucide-react';
 import Input from '../../../../components/ui/Input';
 import Select from '../../../../components/ui/Select';
 import { UserTab } from '../types';
@@ -11,6 +10,9 @@ interface UserFiltersProps {
   roleFilter: string;
   onRoleFilterChange: (value: string) => void;
   totalFiltered: number;
+  duplicatesOnly?: boolean;
+  onDuplicatesOnlyChange?: (val: boolean) => void;
+  duplicateTotal?: number;
 }
 
 export default function UserFilters({
@@ -20,6 +22,9 @@ export default function UserFilters({
   roleFilter,
   onRoleFilterChange,
   totalFiltered,
+  duplicatesOnly = false,
+  onDuplicatesOnlyChange,
+  duplicateTotal = 0,
 }: UserFiltersProps) {
   const getRoleOptions = () => {
     if (activeTab === 'staff') {
@@ -57,15 +62,15 @@ export default function UserFilters({
   const showRoleSelect = activeTab === 'all' || activeTab === 'staff';
 
   return (
-    <Card className="p-4 border border-gray-200">
+    <div className="p-4 bg-white border border-gray-200 rounded-xl shadow-2xs">
       <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
         <div className="flex-1 relative">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={18} />
+          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={17} />
           <Input
             placeholder={getPlaceholder()}
             value={searchTerm}
             onChange={(e) => onSearchChange(e.target.value)}
-            className="pl-10 pr-10"
+            className="pl-9 pr-9 text-sm"
           />
           {searchTerm && (
             <button
@@ -73,26 +78,53 @@ export default function UserFilters({
               className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1"
               title="Clear search"
             >
-              <X size={16} />
+              <X size={15} />
             </button>
           )}
         </div>
 
-        {showRoleSelect && (
-          <div className="w-full md:w-56 flex items-center gap-2">
-            <Filter size={16} className="text-gray-400 hidden sm:block flex-shrink-0" />
-            <Select
-              value={roleFilter}
-              onChange={(e) => onRoleFilterChange(e.target.value)}
-              options={getRoleOptions()}
-            />
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {showRoleSelect && (
+            <div className="w-full sm:w-48 flex items-center gap-2">
+              <Filter size={15} className="text-gray-400 hidden sm:block flex-shrink-0" />
+              <Select
+                value={roleFilter}
+                onChange={(e) => onRoleFilterChange(e.target.value)}
+                options={getRoleOptions()}
+              />
+            </div>
+          )}
 
-        <div className="text-xs text-gray-500 font-medium self-end md:self-center whitespace-nowrap">
-          Showing <span className="font-semibold text-gray-800">{totalFiltered}</span> user{totalFiltered !== 1 ? 's' : ''}
+          {onDuplicatesOnlyChange && (activeTab === 'students' || activeTab === 'all') && (
+            <button
+              type="button"
+              onClick={() => onDuplicatesOnlyChange(!duplicatesOnly)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                duplicatesOnly
+                  ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                  : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-300'
+              }`}
+              title="Filter accounts that share the same Student Name or Index Number"
+            >
+              <Copy size={13} className={duplicatesOnly ? 'text-white' : 'text-amber-600'} />
+              <span>{duplicatesOnly ? 'Duplicates Filter: ON' : 'Filter Duplicates'}</span>
+              {duplicateTotal > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                    duplicatesOnly ? 'bg-amber-800 text-white' : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {duplicateTotal}
+                </span>
+              )}
+            </button>
+          )}
+
+          <div className="text-xs text-gray-500 font-medium pl-1 whitespace-nowrap">
+            <span className="font-bold text-gray-900">{totalFiltered}</span> result{totalFiltered !== 1 ? 's' : ''}
+          </div>
         </div>
       </div>
-    </Card>
+    </div>
   );
 }

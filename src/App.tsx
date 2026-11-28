@@ -64,52 +64,53 @@ import QuizzesOversight from './pages/super-admin/QuizzesOversight';
 import CourseManagement from './pages/admin/CourseManagement';
 
 const lecturerMenuItems = [
-  { label: 'Dashboard', path: '/lecturer/dashboard', icon: <LayoutDashboard size={20} /> },
-  { label: 'Create Exams', path: '/lecturer/create-quiz', icon: <Plus size={20} /> },
-  { label: 'Question Bank', path: '/lecturer/question-bank', icon: <BookOpen size={20} /> },
-  { label: 'My Exams', path: '/lecturer/my-quizzes', icon: <ClipboardList size={20} /> },
-  { label: 'Submissions', path: '/lecturer/submissions', icon: <FileText size={20} /> },
-  { label: 'Analytics', path: '/lecturer/analytics', icon: <BarChart3 size={20} /> },
+  { label: 'Dashboard', path: '/lecturer/dashboard', icon: <LayoutDashboard size={18} />, section: 'Overview' },
+  { label: 'Create Exams', path: '/lecturer/create-quiz', icon: <Plus size={18} />, section: 'Assessment Authoring' },
+  { label: 'Question Bank', path: '/lecturer/question-bank', icon: <BookOpen size={18} />, section: 'Assessment Authoring' },
+  { label: 'My Exams', path: '/lecturer/my-quizzes', icon: <ClipboardList size={18} />, section: 'Assessment Authoring' },
+  { label: 'Submissions', path: '/lecturer/submissions', icon: <FileText size={18} />, section: 'Grading & Analytics' },
+  { label: 'Analytics', path: '/lecturer/analytics', icon: <BarChart3 size={18} />, section: 'Grading & Analytics' },
 ];
 
 const studentMenuItems = [
-  { label: 'Dashboard', path: '/student/dashboard', icon: <LayoutDashboard size={20} /> },
-  { label: 'Available Quizzes', path: '/student/quizzes', icon: <BookOpen size={20} /> },
-  { label: 'My Attempts', path: '/student/attempts', icon: <Clock size={20} /> },
+  { label: 'Dashboard', path: '/student/dashboard', icon: <LayoutDashboard size={18} />, section: 'Candidate Portal' },
+  { label: 'Available Quizzes', path: '/student/quizzes', icon: <BookOpen size={18} />, section: 'Candidate Portal' },
+  { label: 'My Attempts', path: '/student/attempts', icon: <Clock size={18} />, section: 'Candidate Portal' },
 ];
 
 const moderatorMenuItems = [
-  { label: 'Dashboard', path: '/moderator/dashboard', icon: <LayoutDashboard size={20} /> },
-  { label: 'Pending Quizzes', path: '/moderator/pending-quizzes', icon: <AlertCircle size={20} /> },
-  { label: 'Recently Approved', path: '/moderator/recently-approved', icon: <CheckCircle size={20} /> },
+  { label: 'Dashboard', path: '/moderator/dashboard', icon: <LayoutDashboard size={18} />, section: 'Quality Assurance' },
+  { label: 'Pending Quizzes', path: '/moderator/pending-quizzes', icon: <AlertCircle size={18} />, section: 'Quality Assurance' },
+  { label: 'Recently Approved', path: '/moderator/recently-approved', icon: <CheckCircle size={18} />, section: 'Quality Assurance' },
 ];
 
 const adminMenuItems = [
-  { label: 'Dashboard', path: '/admin/dashboard', icon: <LayoutDashboard size={20} /> },
-  { label: 'Course Management', path: '/admin/courses', icon: <BookOpen size={20} /> },
-  { label: 'Question Bank', path: '/admin/question-bank', icon: <Database size={20} /> },
-  { label: 'Cohort Sessions & PINs', path: '/admin/cohort-sessions', icon: <Users size={20} /> },
-  { label: 'Time Extension & Requests', path: '/admin/time-extension', icon: <Clock size={20} /> },
-  { label: 'User Management', path: '/admin/users', icon: <Users size={20} /> },
-  { label: 'Approved Quizzes', path: '/admin/approved-quizzes', icon: <CheckCircle size={20} /> },
-  { label: 'Published Quizzes', path: '/admin/published-quizzes', icon: <BookOpen size={20} /> },
-  { label: 'Flagged Questions', path: '/admin/flagged-questions', icon: <Flag size={20} /> },
-  { label: 'Academic Results', path: '/admin/academic-results', icon: <GraduationCap size={20} /> },
+  { label: 'Dashboard', path: '/admin/dashboard', icon: <LayoutDashboard size={18} />, section: 'Overview' },
+  { label: 'Course Management', path: '/admin/courses', icon: <BookOpen size={18} />, section: 'Academic Curriculum' },
+  { label: 'Question Bank', path: '/admin/question-bank', icon: <Database size={18} />, section: 'Academic Curriculum' },
+  { label: 'Approved Quizzes', path: '/admin/approved-quizzes', icon: <CheckCircle size={18} />, section: 'Exam Operations' },
+  { label: 'Published Quizzes', path: '/admin/published-quizzes', icon: <BookOpen size={18} />, section: 'Exam Operations' },
+  { label: 'Cohort Sessions & PINs', path: '/admin/cohort-sessions', icon: <Users size={18} />, section: 'Exam Operations' },
+  { label: 'Time Extensions', path: '/admin/time-extension', icon: <Clock size={18} />, section: 'Exam Operations' },
+  { label: 'Flagged Questions', path: '/admin/flagged-questions', icon: <Flag size={18} />, section: 'Exam Operations' },
+  { label: 'Academic Results', path: '/admin/academic-results', icon: <GraduationCap size={18} />, section: 'Registry & Directory' },
+  { label: 'User Management', path: '/admin/users', icon: <Users size={18} />, section: 'Registry & Directory' },
 ];
 
 const superAdminMenuItems = [
-  { label: 'Dashboard', path: '/super-admin/dashboard', icon: <LayoutDashboard size={20} /> },
-  { label: 'Course Management', path: '/super-admin/courses', icon: <BookOpen size={20} /> },
-  { label: 'Question Bank', path: '/super-admin/question-bank', icon: <Database size={20} /> },
-  { label: 'Quizzes & Submissions', path: '/super-admin/quizzes', icon: <FileText size={20} /> },
-  { label: 'Cohort Sessions & PINs', path: '/super-admin/cohort-sessions', icon: <Users size={20} /> },
-  { label: 'User Management', path: '/super-admin/users', icon: <Users size={20} /> },
-  { label: 'Audit Logs', path: '/super-admin/audit-logs', icon: <Shield size={20} /> },
-  { label: 'System Maintenance', path: '/super-admin/maintenance', icon: <Activity size={20} /> },
-  { label: 'System Configuration', path: '/super-admin/configuration', icon: <Settings size={20} /> },
-  { label: 'Analytics & Reports', path: '/super-admin/analytics', icon: <BarChart3 size={20} /> },
-  { label: 'Integrations', path: '/super-admin/integrations', icon: <Link2 size={20} /> },
-  { label: 'Time Extension', path: '/super-admin/time-extension', icon: <Clock size={20} /> },
+  { label: 'Dashboard', path: '/super-admin/dashboard', icon: <LayoutDashboard size={18} />, section: 'Command Center' },
+  { label: 'Analytics & Reports', path: '/super-admin/analytics', icon: <BarChart3 size={18} />, section: 'Command Center' },
+  { label: 'Course Management', path: '/super-admin/courses', icon: <BookOpen size={18} />, section: 'Academic & Exams' },
+  { label: 'Question Bank', path: '/super-admin/question-bank', icon: <Database size={18} />, section: 'Academic & Exams' },
+  { label: 'Quizzes & Submissions', path: '/super-admin/quizzes', icon: <FileText size={18} />, section: 'Academic & Exams' },
+  { label: 'Academic Results', path: '/super-admin/academic-results', icon: <GraduationCap size={18} />, section: 'Academic & Exams' },
+  { label: 'Cohort Sessions & PINs', path: '/super-admin/cohort-sessions', icon: <Users size={18} />, section: 'Live CBT Operations' },
+  { label: 'Time Extensions', path: '/super-admin/time-extension', icon: <Clock size={18} />, section: 'Live CBT Operations' },
+  { label: 'User Management', path: '/super-admin/users', icon: <Users size={18} />, section: 'Governance & Security' },
+  { label: 'Audit & Security Logs', path: '/super-admin/audit-logs', icon: <Shield size={18} />, section: 'Governance & Security' },
+  { label: 'System Maintenance', path: '/super-admin/maintenance', icon: <Activity size={18} />, section: 'Platform Infrastructure' },
+  { label: 'System Configuration', path: '/super-admin/configuration', icon: <Settings size={18} />, section: 'Platform Infrastructure' },
+  { label: 'Integrations', path: '/super-admin/integrations', icon: <Link2 size={18} />, section: 'Platform Infrastructure' },
 ];
 
 function DashboardRouter() {
@@ -234,6 +235,7 @@ function App() {
                   <Route path="courses" element={<CourseManagement />} />
                   <Route path="question-bank" element={<QuestionBank />} />
                   <Route path="quizzes" element={<QuizzesOversight />} />
+                  <Route path="academic-results" element={<AcademicResults />} />
                   <Route path="cohort-sessions" element={<CohortSessions />} />
                   <Route path="users" element={<UserManagement />} />
                   <Route path="audit-logs" element={<AuditLogs />} />
