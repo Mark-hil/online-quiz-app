@@ -819,6 +819,10 @@ export const registry: Record<string, MethodDefinition> = {
     handler: analytics.getExecutiveCohortStats,
     allowedRoles: STAFF_ROLES,
   },
+  getExecutiveDeepIntelligence: {
+    handler: analytics.getExecutiveDeepIntelligence,
+    allowedRoles: STAFF_ROLES,
+  },
   getSystemDataStats: {
     handler: analytics.getSystemDataStats,
     allowedRoles: ADMIN_ROLES,

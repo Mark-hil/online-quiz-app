@@ -32,6 +32,7 @@ import {
   AcademicCourseMetadata,
 } from '../../utils/academicExportUtils';
 import { pdfExporter, StudentResultPDF } from '../../utils/pdfExport';
+import QuizPerformanceCharts, { StandingFilterType } from './components/QuizPerformanceCharts';
 
 interface QuizRow {
   id: string;
@@ -84,6 +85,7 @@ export default function QuizzesOversight() {
   const [attempts, setAttempts] = useState<AttemptRow[]>([]);
   const [attemptsLoading, setAttemptsLoading] = useState(false);
   const [attemptSearch, setAttemptSearch] = useState('');
+  const [attemptStandingFilter, setAttemptStandingFilter] = useState<StandingFilterType>('all');
   const [attemptPage, setAttemptPage] = useState(1);
   const [attemptPageSize, setAttemptPageSize] = useState(10);
 
@@ -116,6 +118,7 @@ export default function QuizzesOversight() {
   const openQuizSubmissions = async (quiz: QuizRow) => {
     setSelectedQuiz(quiz);
     setAttemptSearch('');
+    setAttemptStandingFilter('all');
     setAttemptPage(1);
     setAttemptsLoading(true);
     try {
@@ -181,14 +184,20 @@ export default function QuizzesOversight() {
 
   const filteredAttempts = useMemo(() => {
     const q = attemptSearch.trim().toLowerCase();
-    if (!q) return attempts;
-    return attempts.filter(
-      (a) =>
+    return attempts.filter((a) => {
+      const numScore = parseNumericScore(a.score);
+      if (attemptStandingFilter === 'passed' && (numScore === null || numScore < 50)) return false;
+      if (attemptStandingFilter === 'failed' && (numScore === null || numScore >= 50)) return false;
+      if (attemptStandingFilter === 'in_progress' && a.status !== 'in_progress') return false;
+      if (attemptStandingFilter === 'flagged' && !a.cheated) return false;
+      if (!q) return true;
+      return (
         a.student_name?.toLowerCase().includes(q) ||
         a.student_email?.toLowerCase().includes(q) ||
         a.student_index?.toLowerCase().includes(q)
-    );
-  }, [attempts, attemptSearch]);
+      );
+    });
+  }, [attempts, attemptSearch, attemptStandingFilter]);
 
   useEffect(() => {
     setQuizPage(1);
@@ -196,7 +205,7 @@ export default function QuizzesOversight() {
 
   useEffect(() => {
     setAttemptPage(1);
-  }, [attemptSearch]);
+  }, [attemptSearch, attemptStandingFilter]);
 
   const quizTotalPages = Math.max(1, Math.ceil(filteredQuizzes.length / quizPageSize));
   const paginatedQuizzes = useMemo(() => {
@@ -807,6 +816,15 @@ export default function QuizzesOversight() {
               </div>
             </div>
           </Card>
+
+          {/* Graphical Pass/Fail, Grade Distribution & Score Histogram */}
+          {!attemptsLoading && attempts.length > 0 && (
+            <QuizPerformanceCharts
+              attempts={attempts}
+              standingFilter={attemptStandingFilter}
+              onStandingFilterChange={setAttemptStandingFilter}
+            />
+          )}
 
           <Card className="overflow-hidden">
             {attemptsLoading ? (

@@ -212,14 +212,14 @@ export default function SuperAdminDashboard() {
         <Card className="p-5">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-xs font-medium text-gray-500 uppercase">Students</p>
+              <p className="text-xs font-medium text-gray-500 uppercase">Active Students</p>
               <p className="text-2xl font-bold text-gray-900 mt-1">
-                {(impactLedger?.lifetimeStudentsServed ?? stats.totalStudents).toLocaleString()}
+                {stats.totalStudents.toLocaleString()}
               </p>
               {impactLedger && impactLedger.archivedStudents > 0 ? (
                 <p className="text-[11px] text-emerald-700 font-semibold mt-0.5 flex items-center gap-1">
                   <Award size={11} />
-                  {stats.totalStudents} active • {impactLedger.archivedStudents} graduated
+                  +{impactLedger.archivedStudents.toLocaleString()} graduated (archived)
                 </p>
               ) : (
                 <p className="text-[11px] text-gray-500 mt-0.5">Active enrolled roster</p>

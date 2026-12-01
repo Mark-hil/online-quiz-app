@@ -46,6 +46,9 @@ import { db } from '../../lib/database';
 import { sanitizeQuestionText } from '../../utils/textSanitizer';
 import { computeAttemptKpis } from './analytics/metrics';
 import { useClientPagination } from './analytics/useClientPagination';
+import ExecutiveIntelligencePanel, { type DeepStatistics } from './analytics/ExecutiveIntelligencePanel';
+import DeepAnalyticsCharts from './analytics/DeepAnalyticsCharts';
+import { openExecutiveBoardReport } from './analytics/executiveReportPrint';
 
 // ─── Formatters & Helpers ───────────────────────────────────────────────────
 
@@ -152,10 +155,56 @@ type DashboardTab =
   | 'cohorts'
   | 'activity';
 
+const DEFAULT_DEEP_STATS: DeepStatistics = {
+  totalAttempts: 0,
+  completedAttempts: 0,
+  inProgressCount: 0,
+  totalGraded: 0,
+  uniqueStudents: 0,
+  meanScore: 0,
+  medianScore: 0,
+  p25Score: 0,
+  p75Score: 0,
+  stdDev: 0,
+  minScore: 0,
+  maxScore: 0,
+  distinctionCount: 0,
+  distinctionRate: 0,
+  passCount: 0,
+  passRate: 0,
+  borderlineCount: 0,
+  borderlineRate: 0,
+  failCount: 0,
+  failRate: 0,
+  avgDurationMinutes: 0,
+  completionRate: 0,
+  cleanIntegrityCount: 0,
+  cleanIntegrityRate: 100,
+};
+
 export default function AnalyticsReporting() {
-  const [timeRange, setTimeRange] = useState<'7' | '30' | '90' | '365'>('30');
+  const [timeRange, setTimeRange] = useState<'7' | '30' | '90' | '365' | 'all'>('all');
+  const [selectedQuizId, setSelectedQuizId] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
   const [searchQuery, setSearchQuery] = useState('');
+  const [impactLedger, setImpactLedger] = useState<any>(null);
+  const [deepIntel, setDeepIntel] = useState<{
+    statistics: DeepStatistics;
+    scoreHistogram: { bucket: string; count: number; isPassing: boolean }[];
+    subjectBreakdown: any[];
+    lecturerPerformance: any[];
+    hourlyTraffic: { hour: string; attempts: number; avgScore: number }[];
+    dayOfWeekTraffic: { day: string; attempts: number; avgScore: number }[];
+    quizOptions: { id: string; title: string; subject: string; status: string; attempt_count: number }[];
+  }>({
+    statistics: DEFAULT_DEEP_STATS,
+    scoreHistogram: [],
+    subjectBreakdown: [],
+    lecturerPerformance: [],
+    hourlyTraffic: [],
+    dayOfWeekTraffic: [],
+    quizOptions: [],
+  });
 
   // Core Data States
   const [userActivityStats, setUserActivityStats] = useState<any[]>([]);
@@ -208,7 +257,8 @@ export default function AnalyticsReporting() {
   const loadAnalytics = async () => {
     setIsRefreshing(true);
     try {
-      const days = parseInt(timeRange, 10);
+      const days = timeRange === 'all' ? 0 : parseInt(timeRange, 10);
+      const quizFilter = selectedQuizId === 'all' ? undefined : selectedQuizId;
       const [
         activity,
         quiz,
@@ -219,16 +269,20 @@ export default function AnalyticsReporting() {
         security,
         cohorts,
         flagged,
+        ledger,
+        deep,
       ] = await Promise.all([
         db.getUserActivityStats(days),
         db.getQuizStats(),
-        db.getQuizAttemptStats(days),
+        db.getQuizAttemptStats(days, quizFilter),
         db.getUserRoleStats(),
-        db.getExecutiveAcademicStats(days),
-        db.getExecutiveItemDiagnostics(days),
-        db.getExecutiveSecurityStats(days),
-        db.getExecutiveCohortStats(days),
+        db.getExecutiveAcademicStats(days, quizFilter),
+        db.getExecutiveItemDiagnostics(days, quizFilter),
+        db.getExecutiveSecurityStats(days, quizFilter),
+        db.getExecutiveCohortStats(days, quizFilter),
         db.getFlaggedAnswersForAdmin(),
+        db.getInstitutionalImpactLedger().catch(() => null),
+        db.getExecutiveDeepIntelligence(days, quizFilter).catch(() => null),
       ]);
 
       setUserActivityStats((activity as any[]) || []);
@@ -240,6 +294,8 @@ export default function AnalyticsReporting() {
       setSecurityStats(security);
       setCohortStats(cohorts);
       setFlaggedAnswers(flagged || []);
+      if (ledger) setImpactLedger(ledger);
+      if (deep) setDeepIntel(deep);
     } catch (error) {
       console.error('Error loading executive analytics:', error);
     } finally {
@@ -250,9 +306,26 @@ export default function AnalyticsReporting() {
 
   useEffect(() => {
     loadAnalytics();
-  }, [timeRange]);
+  }, [timeRange, selectedQuizId]);
 
-  // Computed KPI Metrics
+  const timeRangeLabel =
+    timeRange === 'all'
+      ? 'All Time'
+      : timeRange === '365'
+        ? 'Last 1 Year'
+        : `Last ${timeRange} Days`;
+
+  const selectedQuizOption = useMemo(
+    () => deepIntel.quizOptions.find((q) => q.id === selectedQuizId) || null,
+    [deepIntel.quizOptions, selectedQuizId]
+  );
+
+  // Computed KPI Metrics (Active Accounts separated from Graduated/Archived History)
+  const activeStudents = Number(userRoleStats?.students || 0);
+  const archivedStudents = Number(impactLedger?.archivedStudents || 0);
+  const lifetimeStudents = Number(
+    impactLedger?.lifetimeStudentsServed ?? activeStudents
+  );
   const totalUsers = Number(userRoleStats?.total || 0);
   const totalQuizzes = Number(quizStats?.total_quizzes || 0);
   const { totalAttempts, totalCompleted: totalSubmitted, completionRate, overallAvgScore } = useMemo(
@@ -279,13 +352,14 @@ export default function AnalyticsReporting() {
         Attempts: Number(item.total_attempts || 0),
         Completed: Number(item.submitted || 0) + Number(item.graded || 0),
         'Avg Score': parseFloat(item.avg_score || '0'),
+        'Pass Rate': parseFloat(item.pass_rate || '0'),
       }));
   }, [quizAttemptStats]);
 
-  // Role Distribution
+  // Role Distribution (Active Platform Accounts)
   const roleDistribution = useMemo(() => {
     return [
-      { name: 'Students', value: Number(userRoleStats?.students || 0), color: '#3b82f6' },
+      { name: 'Active Students', value: activeStudents, color: '#3b82f6' },
       { name: 'Faculty', value: Number(userRoleStats?.lecturers || 0), color: '#8b5cf6' },
       { name: 'Moderators', value: Number(userRoleStats?.moderators || 0), color: '#f59e0b' },
       {
@@ -294,7 +368,7 @@ export default function AnalyticsReporting() {
         color: '#ec4899',
       },
     ].filter((item) => item.value > 0);
-  }, [userRoleStats]);
+  }, [userRoleStats, activeStudents]);
 
   // Quiz Catalog Distribution
   const quizDistribution = useMemo(() => {
@@ -402,26 +476,59 @@ export default function AnalyticsReporting() {
   // ─── Export Routines ────────────────────────────────────────────────────────
 
   const handleExportFullSummary = () => {
-    const headers = ['Metric', 'Value', 'Reporting Scope'];
-    const rows = [
-      ['Total Platform Users', totalUsers, `Last ${timeRange} Days`],
-      ['Total Quizzes in System', totalQuizzes, 'All Time'],
-      ['Published Assessments', quizStats?.published_quizzes || 0, 'All Time'],
-      ['Draft Quizzes', quizStats?.draft_quizzes || 0, 'All Time'],
-      ['Total Attempt Volume', totalAttempts, `Last ${timeRange} Days`],
-      ['Completed Submissions', totalSubmitted, `Last ${timeRange} Days`],
-      ['Completion Rate', `${completionRate}%`, `Last ${timeRange} Days`],
-      ['Platform Mean Score', `${overallAvgScore}%`, `Last ${timeRange} Days`],
-      ['Total Graded Submissions', academicStats.totalGraded, 'All Time'],
-      ['Overall Pass Rate', `${academicStats.passRate}%`, 'All Time'],
-      ['At-Risk Students Identified', cohortStats.atRiskCount, 'All Time'],
-      ['Honor Roll Students', cohortStats.honorRollCount, 'All Time'],
-      ['Proctoring Tab Violations', securityStats.totalTabSwitches, 'All Time'],
-      ['Proctoring Copy Violations', securityStats.totalCopyAttempts, 'All Time'],
-      ['Proctoring Right-Click Violations', securityStats.totalRightClicks, 'All Time'],
-      ['Flagged Cheating Incidents', securityStats.totalFlaggedCheated, 'All Time'],
+    const scope = selectedQuizOption ? selectedQuizOption.title : 'All Institutional Assessments';
+    const ds = deepIntel.statistics;
+    const headers = ['Category', 'Metric', 'Value', 'Reporting Scope'];
+    const rows: (string | number)[][] = [
+      ['Institution', 'Active Platform Accounts', totalUsers, 'Current Active Roster'],
+      ['Institution', 'Active Enrolled Students', activeStudents, 'Current Active Roster'],
+      ['Institution', 'Graduated / Archived Students', archivedStudents, 'Historical Ledger'],
+      ['Institution', 'Faculty / Lecturers', Number(userRoleStats?.lecturers || 0), 'Current Active Roster'],
+      ['Catalog', 'Total Assessments in System', totalQuizzes, 'All Time'],
+      ['Catalog', 'Published Assessments', quizStats?.published_quizzes || 0, 'All Time'],
+      ['Catalog', 'Draft Assessments', quizStats?.draft_quizzes || 0, 'All Time'],
+      ['Volume', 'Total Attempt Volume', ds.totalAttempts || totalAttempts, `${scope} (${timeRangeLabel})`],
+      ['Volume', 'Unique Candidates Assessed', ds.uniqueStudents, `${scope} (${timeRangeLabel})`],
+      ['Volume', 'Completed Submissions', ds.completedAttempts || totalSubmitted, `${scope} (${timeRangeLabel})`],
+      ['Volume', 'Completion Rate', `${ds.completionRate || completionRate}%`, `${scope} (${timeRangeLabel})`],
+      ['Volume', 'Average Completion Time (mins)', ds.avgDurationMinutes, `${scope} (${timeRangeLabel})`],
+      ['Psychometrics', 'Mean Score', `${ds.meanScore || overallAvgScore}%`, `${scope} (${timeRangeLabel})`],
+      ['Psychometrics', 'Median Score (P50)', `${ds.medianScore}%`, `${scope} (${timeRangeLabel})`],
+      ['Psychometrics', 'Interquartile Range (P25 - P75)', `${ds.p25Score}% - ${ds.p75Score}%`, `${scope} (${timeRangeLabel})`],
+      ['Psychometrics', 'Standard Deviation (σ)', ds.stdDev, `${scope} (${timeRangeLabel})`],
+      ['Psychometrics', 'Score Range (Min - Max)', `${ds.minScore}% - ${ds.maxScore}%`, `${scope} (${timeRangeLabel})`],
+      ['Academic Standing', 'Total Graded Submissions', ds.totalGraded || academicStats.totalGraded, `${scope} (${timeRangeLabel})`],
+      ['Academic Standing', 'Overall Pass Rate (≥50%)', `${ds.passRate || academicStats.passRate}%`, `${scope} (${timeRangeLabel})`],
+      ['Academic Standing', 'Distinction Rate (≥80%)', `${ds.distinctionRate}%`, `${scope} (${timeRangeLabel})`],
+      ['Academic Standing', 'Borderline Band (40-49%)', `${ds.borderlineCount} (${ds.borderlineRate}%)`, `${scope} (${timeRangeLabel})`],
+      ['Academic Standing', 'Fail Rate (<50%)', `${ds.failRate}%`, `${scope} (${timeRangeLabel})`],
+      ['Cohorts', 'At-Risk Students Identified', cohortStats.atRiskCount, `${scope} (${timeRangeLabel})`],
+      ['Cohorts', 'Honor Roll Students', cohortStats.honorRollCount, `${scope} (${timeRangeLabel})`],
+      ['Integrity', 'Clean Exam Integrity Rate', `${ds.cleanIntegrityRate}%`, `${scope} (${timeRangeLabel})`],
+      ['Integrity', 'Proctoring Tab Violations', securityStats.totalTabSwitches, `${scope} (${timeRangeLabel})`],
+      ['Integrity', 'Proctoring Copy Violations', securityStats.totalCopyAttempts, `${scope} (${timeRangeLabel})`],
+      ['Integrity', 'Proctoring Right-Click Violations', securityStats.totalRightClicks, `${scope} (${timeRangeLabel})`],
+      ['Integrity', 'Flagged Cheating Incidents', securityStats.totalFlaggedCheated, `${scope} (${timeRangeLabel})`],
     ];
     exportToCSV('executive_intelligence_brief', headers, rows);
+  };
+
+  const handleOpenBoardReport = () => {
+    openExecutiveBoardReport({
+      scopeLabel: selectedQuizOption ? selectedQuizOption.title : 'All Institutional Assessments',
+      timeRangeLabel,
+      totalUsers,
+      lifetimeStudents,
+      facultyCount: Number(userRoleStats?.lecturers || 0),
+      totalQuizzes,
+      publishedQuizzes: Number(quizStats?.published_quizzes || 0),
+      stats: deepIntel.statistics,
+      gradeTiers: academicStats.gradeTiers || [],
+      benchmarks: academicStats.benchmarks || [],
+      subjectBreakdown: deepIntel.subjectBreakdown || [],
+      securityStats,
+      cohortStats,
+    });
   };
 
   const handleExportAcademicBenchmarks = () => {
@@ -590,6 +697,7 @@ export default function AnalyticsReporting() {
                   { id: '30', label: '30D' },
                   { id: '90', label: '90D' },
                   { id: '365', label: '1Y' },
+                  { id: 'all', label: 'ALL' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -632,31 +740,75 @@ export default function AnalyticsReporting() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => window.print()}
+              onClick={handleOpenBoardReport}
               className="bg-white/10 text-white hover:bg-white/20 border-white/20 backdrop-blur-md print:hidden"
             >
               <Printer size={14} className="mr-1.5" />
-              Print
+              Board Report (PDF)
             </Button>
+          </div>
+        </div>
+
+        {/* Assessment Scope Selector Bar */}
+        <div className="relative z-10 mt-5 pt-4 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-xs font-semibold uppercase tracking-wider text-blue-200">
+              Assessment Scope:
+            </span>
+            <select
+              value={selectedQuizId}
+              onChange={(e) => setSelectedQuizId(e.target.value)}
+              className="bg-slate-900/90 text-white text-xs font-medium rounded-lg border border-white/20 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-400 max-w-xs sm:max-w-md"
+            >
+              <option value="all">
+                All Institutional Assessments ({deepIntel.quizOptions.length})
+              </option>
+              {deepIntel.quizOptions.map((q) => (
+                <option key={q.id} value={q.id}>
+                  {q.title} — {q.subject} ({q.attempt_count} attempts)
+                </option>
+              ))}
+            </select>
+            {selectedQuizId !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setSelectedQuizId('all')}
+                className="text-xs text-blue-300 hover:text-white underline"
+              >
+                Reset to All
+              </button>
+            )}
+          </div>
+          <div className="text-xs text-blue-200/80">
+            Showing <strong className="text-white">{timeRangeLabel}</strong> •{' '}
+            <strong className="text-white">
+              {deepIntel.statistics.uniqueStudents.toLocaleString()}
+            </strong>{' '}
+            unique candidates
           </div>
         </div>
       </div>
 
       {/* ─── Top-Level High-Altitude KPI Cards ────────────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        {/* Metric 1: Total Users */}
+        {/* Metric 1: Active Accounts */}
         <Card className="border border-slate-200/80 shadow-sm hover:shadow-md transition-all duration-200 relative overflow-hidden group">
           <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-500 to-indigo-600" />
           <div className="flex items-start justify-between">
             <div className="space-y-1">
               <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                Total Accounts
+                Active Accounts
               </span>
               <p className="text-2xl font-bold text-gray-900">{totalUsers.toLocaleString()}</p>
               <p className="text-xs text-blue-600 font-medium pt-0.5">
-                {Number(userRoleStats?.students || 0).toLocaleString()} Students •{' '}
+                {activeStudents.toLocaleString()} Students •{' '}
                 {Number(userRoleStats?.lecturers || 0).toLocaleString()} Faculty
               </p>
+              {archivedStudents > 0 && (
+                <p className="text-[11px] text-slate-500 font-medium">
+                  +{archivedStudents.toLocaleString()} graduated (archived)
+                </p>
+              )}
             </div>
             <div className="p-2.5 bg-blue-50 text-blue-600 rounded-xl group-hover:scale-105 transition-transform">
               <Users size={20} />
@@ -689,11 +841,11 @@ export default function AnalyticsReporting() {
           <div className="flex items-start justify-between">
             <div className="space-y-1">
               <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                Attempts Window
+                Total Exam Attempts
               </span>
               <p className="text-2xl font-bold text-gray-900">{totalAttempts.toLocaleString()}</p>
               <p className="text-xs text-purple-600 font-medium pt-0.5">
-                {completionRate}% Completion Rate
+                {totalSubmitted.toLocaleString()} completed • {completionRate}%
               </p>
             </div>
             <div className="p-2.5 bg-purple-50 text-purple-600 rounded-xl group-hover:scale-105 transition-transform">
@@ -742,6 +894,15 @@ export default function AnalyticsReporting() {
           </div>
         </Card>
       </div>
+
+      {/* ─── Automated Executive Brief & Psychometric Depth Strip ─────────── */}
+      <ExecutiveIntelligencePanel
+        stats={deepIntel.statistics}
+        benchmarks={academicStats.benchmarks || []}
+        selectedQuizTitle={selectedQuizOption?.title || null}
+        timeRangeLabel={timeRangeLabel}
+        onSelectQuiz={(qid) => setSelectedQuizId(qid)}
+      />
 
       {/* ─── Multi-Tab Executive Navigation Bar ────────────────────────────── */}
       <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-gray-200 gap-4 pb-2">
@@ -1063,6 +1224,16 @@ export default function AnalyticsReporting() {
               </div>
             </Card>
           </div>
+          {/* Deep Real-World Intelligence: Score Trajectory, 10-Band Histogram, Peak Traffic */}
+          <DeepAnalyticsCharts
+            mode="overview"
+            scoreHistogram={deepIntel.scoreHistogram}
+            attemptsTrendData={attemptsChartData}
+            subjectBreakdown={deepIntel.subjectBreakdown}
+            lecturerPerformance={deepIntel.lecturerPerformance}
+            hourlyTraffic={deepIntel.hourlyTraffic}
+            dayOfWeekTraffic={deepIntel.dayOfWeekTraffic}
+          />
         </div>
       )}
 
@@ -1167,6 +1338,17 @@ export default function AnalyticsReporting() {
               </div>
             </Card>
           </div>
+
+          {/* Subject / Department Performance & Faculty Outcomes */}
+          <DeepAnalyticsCharts
+            mode="academic"
+            scoreHistogram={deepIntel.scoreHistogram}
+            attemptsTrendData={attemptsChartData}
+            subjectBreakdown={deepIntel.subjectBreakdown}
+            lecturerPerformance={deepIntel.lecturerPerformance}
+            hourlyTraffic={deepIntel.hourlyTraffic}
+            dayOfWeekTraffic={deepIntel.dayOfWeekTraffic}
+          />
 
           {/* Course-by-Course Academic Benchmarking Table */}
           <Card className="border border-gray-200 p-0 overflow-hidden">
