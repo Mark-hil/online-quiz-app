@@ -52,6 +52,9 @@ export default function UserManagement() {
     setSearchTerm,
     roleFilter,
     setRoleFilter,
+    joinYear,
+    setJoinYear,
+    enrollmentByYear,
     duplicatesOnly,
     setDuplicatesOnly,
     selectedUserIds,
@@ -307,6 +310,56 @@ export default function UserManagement() {
         </div>
       )}
 
+      {/* Student Enrollment by Join Year Strip */}
+      {enrollmentByYear.length > 0 && (activeTab === 'students' || activeTab === 'all') && (
+        <div className="px-4 py-3 bg-white border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1">
+              Student Intake by Year:
+            </span>
+            <button
+              type="button"
+              onClick={() => setJoinYear('all')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors ${
+                joinYear === 'all'
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              All Years ({stats.students.toLocaleString()} active)
+            </button>
+            {enrollmentByYear.map((row) => {
+              const isSelected = joinYear === String(row.year);
+              return (
+                <button
+                  key={row.year}
+                  type="button"
+                  onClick={() => {
+                    if (activeTab !== 'students') setActiveTab('students');
+                    setJoinYear(isSelected ? 'all' : String(row.year));
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors ${
+                    isSelected
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                      : 'bg-blue-50/60 text-blue-800 border-blue-200/80 hover:bg-blue-100'
+                  }`}
+                >
+                  {row.year}: {row.activeStudents.toLocaleString()} active
+                  {row.graduatedStudents > 0
+                    ? ` • ${row.graduatedStudents.toLocaleString()} graduated`
+                    : ''}
+                </button>
+              );
+            })}
+          </div>
+          {joinYear !== 'all' && (
+            <span className="text-xs font-medium text-blue-700">
+              Filtered to <strong>{joinYear}</strong> intake ({totalItems.toLocaleString()} matching)
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Search & Filters Bar */}
       <UserFilters
         activeTab={activeTab}
@@ -314,6 +367,9 @@ export default function UserManagement() {
         onSearchChange={setSearchTerm}
         roleFilter={roleFilter}
         onRoleFilterChange={setRoleFilter}
+        joinYear={joinYear}
+        onJoinYearChange={setJoinYear}
+        enrollmentByYear={enrollmentByYear}
         totalFiltered={totalItems}
         duplicatesOnly={duplicatesOnly}
         onDuplicatesOnlyChange={setDuplicatesOnly}

@@ -1,7 +1,8 @@
 import { sql } from '../db.js';
 
-export async function getUserActivityStats(days: number = 30) {
-  const windowDays = days && days > 0 ? Math.floor(days) : null;
+export async function getUserActivityStats(days: number = 30, year?: number) {
+  const windowDays = !year && days && days > 0 ? Math.floor(days) : null;
+  const targetYear = year && year >= 2000 && year <= 2100 ? Math.floor(year) : null;
   return await sql`
     SELECT
       DATE(created_at)::text as date,
@@ -9,6 +10,7 @@ export async function getUserActivityStats(days: number = 30) {
       COUNT(*) as total_actions
     FROM audit_logs
     WHERE (${windowDays}::int IS NULL OR created_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
+      AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM created_at)::int = ${targetYear})
     GROUP BY DATE(created_at)
     ORDER BY date DESC
     LIMIT 365
@@ -26,9 +28,10 @@ export async function getQuizStats() {
   `;
 }
 
-export async function getQuizAttemptStats(days: number = 30, quizId?: string) {
-  const windowDays = days && days > 0 ? Math.floor(days) : null;
+export async function getQuizAttemptStats(days: number = 30, quizId?: string, year?: number) {
+  const windowDays = !year && days && days > 0 ? Math.floor(days) : null;
   const targetQuizId = quizId && quizId !== 'all' ? quizId : null;
+  const targetYear = year && year >= 2000 && year <= 2100 ? Math.floor(year) : null;
   return await sql`
     SELECT
       DATE(started_at)::text as date,
@@ -40,15 +43,17 @@ export async function getQuizAttemptStats(days: number = 30, quizId?: string) {
     FROM quiz_attempts
     WHERE (${windowDays}::int IS NULL OR started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
       AND (${targetQuizId}::uuid IS NULL OR quiz_id = ${targetQuizId}::uuid)
+      AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM started_at)::int = ${targetYear})
     GROUP BY DATE(started_at)
     ORDER BY date DESC
     LIMIT 365
   `;
 }
 
-export async function getExecutiveAcademicStats(days?: number, quizId?: string) {
-  const windowDays = days && days > 0 ? Math.floor(days) : null;
+export async function getExecutiveAcademicStats(days?: number, quizId?: string, year?: number) {
+  const windowDays = !year && days && days > 0 ? Math.floor(days) : null;
   const targetQuizId = quizId && quizId !== 'all' ? quizId : null;
+  const targetYear = year && year >= 2000 && year <= 2100 ? Math.floor(year) : null;
   try {
     const [benchmarks, distribution] = await Promise.all([
       sql`
@@ -75,6 +80,7 @@ export async function getExecutiveAcademicStats(days?: number, quizId?: string) 
         LEFT JOIN quiz_attempts qa
           ON q.id = qa.quiz_id
           AND (${windowDays}::int IS NULL OR qa.started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
+          AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM qa.started_at)::int = ${targetYear})
         WHERE (${targetQuizId}::uuid IS NULL OR q.id = ${targetQuizId}::uuid)
         GROUP BY q.id, q.title, q.subject, q.status, p.name
         ORDER BY total_attempts DESC
@@ -92,6 +98,7 @@ export async function getExecutiveAcademicStats(days?: number, quizId?: string) 
         WHERE score IS NOT NULL
           AND (${windowDays}::int IS NULL OR started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
           AND (${targetQuizId}::uuid IS NULL OR quiz_id = ${targetQuizId}::uuid)
+          AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM started_at)::int = ${targetYear})
       `
     ]);
 
@@ -139,9 +146,10 @@ export async function getExecutiveAcademicStats(days?: number, quizId?: string) 
   }
 }
 
-export async function getExecutiveItemDiagnostics(days?: number, quizId?: string) {
-  const windowDays = days && days > 0 ? Math.floor(days) : null;
+export async function getExecutiveItemDiagnostics(days?: number, quizId?: string, year?: number) {
+  const windowDays = !year && days && days > 0 ? Math.floor(days) : null;
   const targetQuizId = quizId && quizId !== 'all' ? quizId : null;
+  const targetYear = year && year >= 2000 && year <= 2100 ? Math.floor(year) : null;
   try {
     const [itemFailureRates, completionOutliers] = await Promise.all([
       sql`
@@ -163,6 +171,7 @@ export async function getExecutiveItemDiagnostics(days?: number, quizId?: string
         LEFT JOIN question_bank qb ON sa.question_id = qb.id
         WHERE (${windowDays}::int IS NULL OR qa.started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
           AND (${targetQuizId}::uuid IS NULL OR qa.quiz_id = ${targetQuizId}::uuid)
+          AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM qa.started_at)::int = ${targetYear})
         GROUP BY sa.question_id, COALESCE(q.question_text, qb.question_text, 'Archived Question'), COALESCE(q.question_type, qb.question_type, 'mcq'), qz.title, qz.subject
         HAVING COUNT(sa.id) > 0
         ORDER BY failure_rate DESC, total_responses DESC
@@ -185,6 +194,7 @@ export async function getExecutiveItemDiagnostics(days?: number, quizId?: string
         WHERE qa.submitted_at IS NOT NULL AND qa.started_at IS NOT NULL
           AND (${windowDays}::int IS NULL OR qa.started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
           AND (${targetQuizId}::uuid IS NULL OR qa.quiz_id = ${targetQuizId}::uuid)
+          AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM qa.started_at)::int = ${targetYear})
         ORDER BY qa.submitted_at DESC
         LIMIT 100
       `
@@ -200,9 +210,10 @@ export async function getExecutiveItemDiagnostics(days?: number, quizId?: string
   }
 }
 
-export async function getExecutiveSecurityStats(days?: number, quizId?: string) {
-  const windowDays = days && days > 0 ? Math.floor(days) : null;
+export async function getExecutiveSecurityStats(days?: number, quizId?: string, year?: number) {
+  const windowDays = !year && days && days > 0 ? Math.floor(days) : null;
   const targetQuizId = quizId && quizId !== 'all' ? quizId : null;
+  const targetYear = year && year >= 2000 && year <= 2100 ? Math.floor(year) : null;
   try {
     const [violations, failedLogins, extensionReqs, summary] = await Promise.all([
       sql`
@@ -224,6 +235,7 @@ export async function getExecutiveSecurityStats(days?: number, quizId?: string) 
         WHERE (qa.tab_switch_count > 0 OR qa.copy_attempts > 0 OR qa.right_click_count > 0 OR qa.cheated = true)
           AND (${windowDays}::int IS NULL OR qa.started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
           AND (${targetQuizId}::uuid IS NULL OR qa.quiz_id = ${targetQuizId}::uuid)
+          AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM qa.started_at)::int = ${targetYear})
         ORDER BY (COALESCE(qa.tab_switch_count, 0) + COALESCE(qa.copy_attempts, 0) + COALESCE(qa.right_click_count, 0)) DESC, qa.started_at DESC
         LIMIT 100
       `,
@@ -232,6 +244,7 @@ export async function getExecutiveSecurityStats(days?: number, quizId?: string) 
         FROM login_attempts
         WHERE success = false
           AND (${windowDays}::int IS NULL OR created_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
+          AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM created_at)::int = ${targetYear})
         ORDER BY created_at DESC
         LIMIT 100
       `,
@@ -250,6 +263,7 @@ export async function getExecutiveSecurityStats(days?: number, quizId?: string) 
         JOIN quizzes q ON qa.quiz_id = q.id
         WHERE (${windowDays}::int IS NULL OR er.created_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
           AND (${targetQuizId}::uuid IS NULL OR qa.quiz_id = ${targetQuizId}::uuid)
+          AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM er.created_at)::int = ${targetYear})
         ORDER BY er.created_at DESC
         LIMIT 50
       `,
@@ -262,6 +276,7 @@ export async function getExecutiveSecurityStats(days?: number, quizId?: string) 
         FROM quiz_attempts
         WHERE (${windowDays}::int IS NULL OR started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
           AND (${targetQuizId}::uuid IS NULL OR quiz_id = ${targetQuizId}::uuid)
+          AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM started_at)::int = ${targetYear})
       `
     ]);
 
@@ -290,9 +305,10 @@ export async function getExecutiveSecurityStats(days?: number, quizId?: string) 
   }
 }
 
-export async function getExecutiveCohortStats(days?: number, quizId?: string) {
-  const windowDays = days && days > 0 ? Math.floor(days) : null;
+export async function getExecutiveCohortStats(days?: number, quizId?: string, year?: number) {
+  const windowDays = !year && days && days > 0 ? Math.floor(days) : null;
   const targetQuizId = quizId && quizId !== 'all' ? quizId : null;
+  const targetYear = year && year >= 2000 && year <= 2100 ? Math.floor(year) : null;
   try {
     const studentMetrics = await sql`
       SELECT
@@ -310,6 +326,7 @@ export async function getExecutiveCohortStats(days?: number, quizId?: string) {
       WHERE qa.score IS NOT NULL
         AND (${windowDays}::int IS NULL OR qa.started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
         AND (${targetQuizId}::uuid IS NULL OR qa.quiz_id = ${targetQuizId}::uuid)
+        AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM qa.started_at)::int = ${targetYear})
       GROUP BY COALESCE(qa.student_id::text, LOWER(COALESCE(NULLIF(qa.student_index_snapshot, ''), NULLIF(qa.student_email_snapshot, ''), NULLIF(qa.student_name_snapshot, ''), qa.id::text)))
       HAVING COUNT(qa.id) > 0
       ORDER BY avg_score ASC
@@ -340,9 +357,10 @@ export async function getExecutiveCohortStats(days?: number, quizId?: string) {
   }
 }
 
-export async function getExecutiveDeepIntelligence(days?: number, quizId?: string) {
-  const windowDays = days && days > 0 ? Math.floor(days) : null;
+export async function getExecutiveDeepIntelligence(days?: number, quizId?: string, year?: number) {
+  const windowDays = !year && days && days > 0 ? Math.floor(days) : null;
   const targetQuizId = quizId && quizId !== 'all' ? quizId : null;
+  const targetYear = year && year >= 2000 && year <= 2100 ? Math.floor(year) : null;
 
   try {
     const [statsRes, histogramRes, subjectRes, lecturerRes, hourlyRes, dowRes, quizOptionsRes] =
@@ -370,6 +388,7 @@ export async function getExecutiveDeepIntelligence(days?: number, quizId?: strin
           FROM quiz_attempts
           WHERE (${windowDays}::int IS NULL OR started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
             AND (${targetQuizId}::uuid IS NULL OR quiz_id = ${targetQuizId}::uuid)
+            AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM started_at)::int = ${targetYear})
         `,
         sql`
           SELECT
@@ -390,6 +409,7 @@ export async function getExecutiveDeepIntelligence(days?: number, quizId?: strin
           WHERE score IS NOT NULL
             AND (${windowDays}::int IS NULL OR started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
             AND (${targetQuizId}::uuid IS NULL OR quiz_id = ${targetQuizId}::uuid)
+            AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM started_at)::int = ${targetYear})
           GROUP BY 1
         `,
         sql`
@@ -406,6 +426,7 @@ export async function getExecutiveDeepIntelligence(days?: number, quizId?: strin
           LEFT JOIN quiz_attempts qa
             ON q.id = qa.quiz_id
             AND (${windowDays}::int IS NULL OR qa.started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
+            AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM qa.started_at)::int = ${targetYear})
           WHERE (${targetQuizId}::uuid IS NULL OR q.id = ${targetQuizId}::uuid)
           GROUP BY COALESCE(NULLIF(TRIM(q.subject), ''), 'General')
           HAVING COUNT(qa.id) > 0
@@ -427,6 +448,7 @@ export async function getExecutiveDeepIntelligence(days?: number, quizId?: strin
           LEFT JOIN quiz_attempts qa
             ON q.id = qa.quiz_id
             AND (${windowDays}::int IS NULL OR qa.started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
+            AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM qa.started_at)::int = ${targetYear})
           WHERE (${targetQuizId}::uuid IS NULL OR q.id = ${targetQuizId}::uuid)
           GROUP BY p.id, p.name, p.email
           ORDER BY total_attempts DESC, quizzes_created DESC
@@ -441,6 +463,7 @@ export async function getExecutiveDeepIntelligence(days?: number, quizId?: strin
           WHERE started_at IS NOT NULL
             AND (${windowDays}::int IS NULL OR started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
             AND (${targetQuizId}::uuid IS NULL OR quiz_id = ${targetQuizId}::uuid)
+            AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM started_at)::int = ${targetYear})
           GROUP BY 1
           ORDER BY 1 ASC
         `,
@@ -453,6 +476,7 @@ export async function getExecutiveDeepIntelligence(days?: number, quizId?: strin
           WHERE started_at IS NOT NULL
             AND (${windowDays}::int IS NULL OR started_at >= NOW() - (${windowDays} * INTERVAL '1 day'))
             AND (${targetQuizId}::uuid IS NULL OR quiz_id = ${targetQuizId}::uuid)
+            AND (${targetYear}::int IS NULL OR EXTRACT(YEAR FROM started_at)::int = ${targetYear})
           GROUP BY 1
           ORDER BY 1 ASC
         `,

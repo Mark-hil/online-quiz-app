@@ -97,6 +97,10 @@ export const registry: Record<string, MethodDefinition> = {
     handler: users.getUsersPaginated,
     allowedRoles: ADMIN_ROLES,
   },
+  getStudentEnrollmentByYear: {
+    handler: users.getStudentEnrollmentByYear,
+    allowedRoles: ADMIN_ROLES,
+  },
   updateUserRole: {
     handler: users.updateUserRole,
     allowedRoles: SUPER_ADMIN_ONLY,

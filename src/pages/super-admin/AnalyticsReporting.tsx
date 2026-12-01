@@ -185,9 +185,13 @@ const DEFAULT_DEEP_STATS: DeepStatistics = {
 export default function AnalyticsReporting() {
   const [timeRange, setTimeRange] = useState<'7' | '30' | '90' | '365' | 'all'>('all');
   const [selectedQuizId, setSelectedQuizId] = useState<string>('all');
+  const [selectedYear, setSelectedYear] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [impactLedger, setImpactLedger] = useState<any>(null);
+  const [enrollmentByYear, setEnrollmentByYear] = useState<
+    { year: number; activeStudents: number; uniqueActiveStudents: number; graduatedStudents: number }[]
+  >([]);
   const [deepIntel, setDeepIntel] = useState<{
     statistics: DeepStatistics;
     scoreHistogram: { bucket: string; count: number; isPassing: boolean }[];
@@ -259,6 +263,7 @@ export default function AnalyticsReporting() {
     try {
       const days = timeRange === 'all' ? 0 : parseInt(timeRange, 10);
       const quizFilter = selectedQuizId === 'all' ? undefined : selectedQuizId;
+      const yearFilter = selectedYear === 'all' ? undefined : parseInt(selectedYear, 10);
       const [
         activity,
         quiz,
@@ -271,18 +276,20 @@ export default function AnalyticsReporting() {
         flagged,
         ledger,
         deep,
+        yearlyEnrollment,
       ] = await Promise.all([
-        db.getUserActivityStats(days),
+        db.getUserActivityStats(days, yearFilter),
         db.getQuizStats(),
-        db.getQuizAttemptStats(days, quizFilter),
+        db.getQuizAttemptStats(days, quizFilter, yearFilter),
         db.getUserRoleStats(),
-        db.getExecutiveAcademicStats(days, quizFilter),
-        db.getExecutiveItemDiagnostics(days, quizFilter),
-        db.getExecutiveSecurityStats(days, quizFilter),
-        db.getExecutiveCohortStats(days, quizFilter),
+        db.getExecutiveAcademicStats(days, quizFilter, yearFilter),
+        db.getExecutiveItemDiagnostics(days, quizFilter, yearFilter),
+        db.getExecutiveSecurityStats(days, quizFilter, yearFilter),
+        db.getExecutiveCohortStats(days, quizFilter, yearFilter),
         db.getFlaggedAnswersForAdmin(),
         db.getInstitutionalImpactLedger().catch(() => null),
-        db.getExecutiveDeepIntelligence(days, quizFilter).catch(() => null),
+        db.getExecutiveDeepIntelligence(days, quizFilter, yearFilter).catch(() => null),
+        db.getStudentEnrollmentByYear().catch(() => null),
       ]);
 
       setUserActivityStats((activity as any[]) || []);
@@ -296,6 +303,7 @@ export default function AnalyticsReporting() {
       setFlaggedAnswers(flagged || []);
       if (ledger) setImpactLedger(ledger);
       if (deep) setDeepIntel(deep);
+      if (yearlyEnrollment?.byYear) setEnrollmentByYear(yearlyEnrollment.byYear);
     } catch (error) {
       console.error('Error loading executive analytics:', error);
     } finally {
@@ -306,14 +314,24 @@ export default function AnalyticsReporting() {
 
   useEffect(() => {
     loadAnalytics();
-  }, [timeRange, selectedQuizId]);
+  }, [timeRange, selectedQuizId, selectedYear]);
 
   const timeRangeLabel =
-    timeRange === 'all'
-      ? 'All Time'
-      : timeRange === '365'
-        ? 'Last 1 Year'
-        : `Last ${timeRange} Days`;
+    selectedYear !== 'all'
+      ? `Year ${selectedYear}`
+      : timeRange === 'all'
+        ? 'All Time'
+        : timeRange === '365'
+          ? 'Last 1 Year'
+          : `Last ${timeRange} Days`;
+
+  const selectedYearRow = useMemo(
+    () =>
+      selectedYear === 'all'
+        ? null
+        : enrollmentByYear.find((r) => String(r.year) === selectedYear) || null,
+    [enrollmentByYear, selectedYear]
+  );
 
   const selectedQuizOption = useMemo(
     () => deepIntel.quizOptions.find((q) => q.id === selectedQuizId) || null,
@@ -322,6 +340,11 @@ export default function AnalyticsReporting() {
 
   // Computed KPI Metrics (Active Accounts separated from Graduated/Archived History)
   const activeStudents = Number(userRoleStats?.students || 0);
+  const facultyCount = Number(userRoleStats?.lecturers || 0);
+  const moderatorsCount = Number(userRoleStats?.moderators || 0);
+  const adminsCount = Number(userRoleStats?.admins || 0);
+  const superAdminsCount = Number(userRoleStats?.super_admins || 0);
+  const staffCount = moderatorsCount + adminsCount + superAdminsCount;
   const archivedStudents = Number(impactLedger?.archivedStudents || 0);
   const lifetimeStudents = Number(
     impactLedger?.lifetimeStudentsServed ?? activeStudents
@@ -483,7 +506,11 @@ export default function AnalyticsReporting() {
       ['Institution', 'Active Platform Accounts', totalUsers, 'Current Active Roster'],
       ['Institution', 'Active Enrolled Students', activeStudents, 'Current Active Roster'],
       ['Institution', 'Graduated / Archived Students', archivedStudents, 'Historical Ledger'],
-      ['Institution', 'Faculty / Lecturers', Number(userRoleStats?.lecturers || 0), 'Current Active Roster'],
+      ['Institution', 'Faculty / Lecturers', facultyCount, 'Current Active Roster'],
+      ['Institution', 'Staff (Moderators & Admins)', staffCount, 'Current Active Roster'],
+      ['Institution', 'Moderators', moderatorsCount, 'Current Active Roster'],
+      ['Institution', 'Admins', adminsCount, 'Current Active Roster'],
+      ['Institution', 'Super Admins', superAdminsCount, 'Current Active Roster'],
       ['Catalog', 'Total Assessments in System', totalQuizzes, 'All Time'],
       ['Catalog', 'Published Assessments', quizStats?.published_quizzes || 0, 'All Time'],
       ['Catalog', 'Draft Assessments', quizStats?.draft_quizzes || 0, 'All Time'],
@@ -509,6 +536,14 @@ export default function AnalyticsReporting() {
       ['Integrity', 'Proctoring Copy Violations', securityStats.totalCopyAttempts, `${scope} (${timeRangeLabel})`],
       ['Integrity', 'Proctoring Right-Click Violations', securityStats.totalRightClicks, `${scope} (${timeRangeLabel})`],
       ['Integrity', 'Flagged Cheating Incidents', securityStats.totalFlaggedCheated, `${scope} (${timeRangeLabel})`],
+      ...enrollmentByYear.map(
+        (r): (string | number)[] => [
+          'Yearly Student Intake',
+          `Year ${r.year} Enrollment`,
+          `${r.activeStudents} active (${r.uniqueActiveStudents} unique) • ${r.graduatedStudents} graduated`,
+          `Year ${r.year}`,
+        ]
+      ),
     ];
     exportToCSV('executive_intelligence_brief', headers, rows);
   };
@@ -518,8 +553,14 @@ export default function AnalyticsReporting() {
       scopeLabel: selectedQuizOption ? selectedQuizOption.title : 'All Institutional Assessments',
       timeRangeLabel,
       totalUsers,
+      activeStudents,
+      archivedStudents,
       lifetimeStudents,
-      facultyCount: Number(userRoleStats?.lecturers || 0),
+      facultyCount,
+      staffCount,
+      moderatorsCount,
+      adminsCount,
+      superAdminsCount,
       totalQuizzes,
       publishedQuizzes: Number(quizStats?.published_quizzes || 0),
       stats: deepIntel.statistics,
@@ -528,6 +569,10 @@ export default function AnalyticsReporting() {
       subjectBreakdown: deepIntel.subjectBreakdown || [],
       securityStats,
       cohortStats,
+      enrollmentByYear:
+        selectedYear !== 'all'
+          ? enrollmentByYear.filter((r) => String(r.year) === selectedYear)
+          : enrollmentByYear,
     });
   };
 
@@ -769,13 +814,36 @@ export default function AnalyticsReporting() {
                 </option>
               ))}
             </select>
-            {selectedQuizId !== 'all' && (
+            {enrollmentByYear.length > 0 && (
+              <>
+                <span className="text-xs font-semibold uppercase tracking-wider text-blue-200 ml-1">
+                  Year:
+                </span>
+                <select
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(e.target.value)}
+                  className="bg-slate-900/90 text-white text-xs font-medium rounded-lg border border-white/20 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-400"
+                >
+                  <option value="all">All Years</option>
+                  {enrollmentByYear.map((r) => (
+                    <option key={r.year} value={String(r.year)}>
+                      {r.year} ({r.activeStudents} active
+                      {r.graduatedStudents > 0 ? ` • ${r.graduatedStudents} grad.` : ''})
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+            {(selectedQuizId !== 'all' || selectedYear !== 'all') && (
               <button
                 type="button"
-                onClick={() => setSelectedQuizId('all')}
+                onClick={() => {
+                  setSelectedQuizId('all');
+                  setSelectedYear('all');
+                }}
                 className="text-xs text-blue-300 hover:text-white underline"
               >
-                Reset to All
+                Reset Filters
               </button>
             )}
           </div>
@@ -797,16 +865,26 @@ export default function AnalyticsReporting() {
           <div className="flex items-start justify-between">
             <div className="space-y-1">
               <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                Active Accounts
+                {selectedYearRow ? `${selectedYearRow.year} Student Intake` : 'Active Accounts'}
               </span>
-              <p className="text-2xl font-bold text-gray-900">{totalUsers.toLocaleString()}</p>
-              <p className="text-xs text-blue-600 font-medium pt-0.5">
-                {activeStudents.toLocaleString()} Students •{' '}
-                {Number(userRoleStats?.lecturers || 0).toLocaleString()} Faculty
+              <p className="text-2xl font-bold text-gray-900">
+                {selectedYearRow
+                  ? selectedYearRow.activeStudents.toLocaleString()
+                  : totalUsers.toLocaleString()}
               </p>
-              {archivedStudents > 0 && (
+              <p className="text-xs text-blue-600 font-medium pt-0.5">
+                {selectedYearRow
+                  ? `${selectedYearRow.uniqueActiveStudents.toLocaleString()} unique active IDs`
+                  : `${activeStudents.toLocaleString()} Students • ${facultyCount.toLocaleString()} Faculty • ${staffCount.toLocaleString()} Staff`}
+              </p>
+              {(selectedYearRow ? selectedYearRow.graduatedStudents : archivedStudents) > 0 && (
                 <p className="text-[11px] text-slate-500 font-medium">
-                  +{archivedStudents.toLocaleString()} graduated (archived)
+                  +
+                  {(selectedYearRow
+                    ? selectedYearRow.graduatedStudents
+                    : archivedStudents
+                  ).toLocaleString()}{' '}
+                  graduated (archived)
                 </p>
               )}
             </div>
@@ -1224,7 +1302,7 @@ export default function AnalyticsReporting() {
               </div>
             </Card>
           </div>
-          {/* Deep Real-World Intelligence: Score Trajectory, 10-Band Histogram, Peak Traffic */}
+          {/* Deep Real-World Intelligence: Score Trajectory, 10-Band Histogram, Peak Traffic, Yearly Intake */}
           <DeepAnalyticsCharts
             mode="overview"
             scoreHistogram={deepIntel.scoreHistogram}
@@ -1233,6 +1311,7 @@ export default function AnalyticsReporting() {
             lecturerPerformance={deepIntel.lecturerPerformance}
             hourlyTraffic={deepIntel.hourlyTraffic}
             dayOfWeekTraffic={deepIntel.dayOfWeekTraffic}
+            enrollmentByYear={enrollmentByYear}
           />
         </div>
       )}

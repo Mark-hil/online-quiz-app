@@ -27,6 +27,10 @@ export function useUserManagement() {
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
+  const [joinYear, setJoinYear] = useState('all');
+  const [enrollmentByYear, setEnrollmentByYear] = useState<
+    { year: number; activeStudents: number; uniqueActiveStudents: number; graduatedStudents: number }[]
+  >([]);
   const [duplicatesOnly, setDuplicatesOnly] = useState(false);
 
   // Bulk selection state
@@ -69,7 +73,7 @@ export function useUserManagement() {
   const loadUsers = useCallback(async () => {
     try {
       setError(null);
-      const [pageData, roleStats, ledgerData] = await Promise.all([
+      const [pageData, roleStats, ledgerData, yearlyData] = await Promise.all([
         db.getUsersPaginated({
           page: currentPage,
           pageSize,
@@ -77,15 +81,18 @@ export function useUserManagement() {
           role: roleFilter,
           search: debouncedSearch,
           duplicatesOnly,
+          joinYear,
         }),
         db.getUserRoleStats(),
         db.getInstitutionalImpactLedger().catch(() => null),
+        db.getStudentEnrollmentByYear().catch(() => null),
       ]);
 
       setUsers((pageData?.users as User[]) || []);
       setTotalItems(Number(pageData?.total || 0));
       setDuplicateTotal(Number(pageData?.duplicateTotal || 0));
       if (ledgerData) setImpactLedger(ledgerData);
+      if (yearlyData?.byYear) setEnrollmentByYear(yearlyData.byYear);
 
       setStats({
         total: Number(roleStats?.total || 0),
@@ -101,7 +108,7 @@ export function useUserManagement() {
     } finally {
       setLoading(false);
     }
-  }, [currentPage, pageSize, activeTab, roleFilter, debouncedSearch, duplicatesOnly, showToast]);
+  }, [currentPage, pageSize, activeTab, roleFilter, joinYear, debouncedSearch, duplicatesOnly, showToast]);
 
   useEffect(() => {
     loadUsers();
@@ -122,6 +129,12 @@ export function useUserManagement() {
 
   const handleRoleFilterChange = useCallback((value: string) => {
     setRoleFilter(value);
+    setSelectedUserIds(new Set());
+    setCurrentPage(1);
+  }, []);
+
+  const handleJoinYearChange = useCallback((value: string) => {
+    setJoinYear(value);
     setSelectedUserIds(new Set());
     setCurrentPage(1);
   }, []);
@@ -460,6 +473,9 @@ export function useUserManagement() {
     setSearchTerm: handleSearchChange,
     roleFilter,
     setRoleFilter: handleRoleFilterChange,
+    joinYear,
+    setJoinYear: handleJoinYearChange,
+    enrollmentByYear,
     duplicatesOnly,
     setDuplicatesOnly: handleDuplicatesOnlyChange,
     selectedUserIds,

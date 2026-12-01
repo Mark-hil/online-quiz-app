@@ -4,8 +4,14 @@ interface BoardReportPayload {
   scopeLabel: string;
   timeRangeLabel: string;
   totalUsers: number;
+  activeStudents?: number;
+  archivedStudents?: number;
   lifetimeStudents: number;
   facultyCount: number;
+  staffCount?: number;
+  moderatorsCount?: number;
+  adminsCount?: number;
+  superAdminsCount?: number;
   totalQuizzes: number;
   publishedQuizzes: number;
   stats: DeepStatistics;
@@ -23,6 +29,12 @@ interface BoardReportPayload {
     atRiskCount: number;
     honorRollCount: number;
   };
+  enrollmentByYear?: {
+    year: number;
+    activeStudents: number;
+    uniqueActiveStudents: number;
+    graduatedStudents: number;
+  }[];
 }
 
 function esc(val: any): string {
@@ -38,8 +50,13 @@ export function openExecutiveBoardReport(payload: BoardReportPayload) {
     scopeLabel,
     timeRangeLabel,
     totalUsers,
-    lifetimeStudents,
+    activeStudents = 0,
+    archivedStudents = 0,
     facultyCount,
+    staffCount = 0,
+    moderatorsCount = 0,
+    adminsCount = 0,
+    superAdminsCount = 0,
     totalQuizzes,
     publishedQuizzes,
     stats,
@@ -48,6 +65,7 @@ export function openExecutiveBoardReport(payload: BoardReportPayload) {
     subjectBreakdown,
     securityStats,
     cohortStats,
+    enrollmentByYear = [],
   } = payload;
 
   const generatedAt = new Date().toLocaleString(undefined, {
@@ -111,6 +129,19 @@ export function openExecutiveBoardReport(payload: BoardReportPayload) {
     )
     .join('');
 
+  const enrollmentRows = (enrollmentByYear || [])
+    .map(
+      (r) => `
+      <tr>
+        <td><strong>${esc(r.year)}</strong></td>
+        <td style="text-align:right;">${Number(r.activeStudents || 0).toLocaleString()}</td>
+        <td style="text-align:right;">${Number(r.uniqueActiveStudents || 0).toLocaleString()}</td>
+        <td style="text-align:right;">${Number(r.graduatedStudents || 0).toLocaleString()}</td>
+      </tr>
+    `
+    )
+    .join('');
+
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -156,8 +187,9 @@ export function openExecutiveBoardReport(payload: BoardReportPayload) {
       </div>
       <div class="meta">
         <div><strong>Generated:</strong> ${esc(generatedAt)}</div>
-        <div><strong>Total Platform Accounts:</strong> ${totalUsers.toLocaleString()}</div>
-        <div><strong>Lifetime Students Served:</strong> ${lifetimeStudents.toLocaleString()} • <strong>Faculty:</strong> ${facultyCount.toLocaleString()}</div>
+        <div><strong>Active Platform Accounts:</strong> ${totalUsers.toLocaleString()}</div>
+        <div><strong>Students:</strong> ${activeStudents.toLocaleString()} • <strong>Faculty:</strong> ${facultyCount.toLocaleString()} • <strong>Staff:</strong> ${staffCount.toLocaleString()}</div>
+        ${archivedStudents > 0 ? `<div><strong>Graduated / Archived Students:</strong> ${archivedStudents.toLocaleString()}</div>` : ''}
       </div>
     </div>
 
@@ -235,6 +267,60 @@ export function openExecutiveBoardReport(payload: BoardReportPayload) {
                </tr>
              </thead>
              <tbody>${benchmarkRows}</tbody>
+           </table>`
+        : ''
+    }
+    <h2>4. Platform User & Staff Composition</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Role Category</th>
+          <th style="text-align:right;">Active Accounts</th>
+          <th style="text-align:right;">Share of Active</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Students (Active Enrolled)</strong></td>
+          <td style="text-align:right;">${activeStudents.toLocaleString()}</td>
+          <td style="text-align:right;">${totalUsers > 0 ? ((activeStudents / totalUsers) * 100).toFixed(1) : '0.0'}%</td>
+        </tr>
+        <tr>
+          <td><strong>Faculty / Lecturers</strong></td>
+          <td style="text-align:right;">${facultyCount.toLocaleString()}</td>
+          <td style="text-align:right;">${totalUsers > 0 ? ((facultyCount / totalUsers) * 100).toFixed(1) : '0.0'}%</td>
+        </tr>
+        <tr>
+          <td><strong>Moderators</strong></td>
+          <td style="text-align:right;">${moderatorsCount.toLocaleString()}</td>
+          <td style="text-align:right;">${totalUsers > 0 ? ((moderatorsCount / totalUsers) * 100).toFixed(1) : '0.0'}%</td>
+        </tr>
+        <tr>
+          <td><strong>Administrators</strong></td>
+          <td style="text-align:right;">${adminsCount.toLocaleString()}</td>
+          <td style="text-align:right;">${totalUsers > 0 ? ((adminsCount / totalUsers) * 100).toFixed(1) : '0.0'}%</td>
+        </tr>
+        <tr>
+          <td><strong>Super Administrators</strong></td>
+          <td style="text-align:right;">${superAdminsCount.toLocaleString()}</td>
+          <td style="text-align:right;">${totalUsers > 0 ? ((superAdminsCount / totalUsers) * 100).toFixed(1) : '0.0'}%</td>
+        </tr>
+      </tbody>
+    </table>
+
+    ${
+      enrollmentRows
+        ? `<h2>5. Student Intake & Enrollment by Join Year</h2>
+           <table>
+             <thead>
+               <tr>
+                 <th>Join Year</th>
+                 <th style="text-align:right;">Active Enrolled</th>
+                 <th style="text-align:right;">Unique Active IDs</th>
+                 <th style="text-align:right;">Graduated / Archived</th>
+               </tr>
+             </thead>
+             <tbody>${enrollmentRows}</tbody>
            </table>`
         : ''
     }

@@ -1,7 +1,14 @@
-import { Search, X, Filter, Copy } from 'lucide-react';
+import { Search, X, Filter, Copy, Calendar } from 'lucide-react';
 import Input from '../../../../components/ui/Input';
 import Select from '../../../../components/ui/Select';
 import { UserTab } from '../types';
+
+export interface EnrollmentYearSummary {
+  year: number;
+  activeStudents: number;
+  uniqueActiveStudents: number;
+  graduatedStudents: number;
+}
 
 interface UserFiltersProps {
   activeTab: UserTab;
@@ -9,6 +16,9 @@ interface UserFiltersProps {
   onSearchChange: (value: string) => void;
   roleFilter: string;
   onRoleFilterChange: (value: string) => void;
+  joinYear?: string;
+  onJoinYearChange?: (value: string) => void;
+  enrollmentByYear?: EnrollmentYearSummary[];
   totalFiltered: number;
   duplicatesOnly?: boolean;
   onDuplicatesOnlyChange?: (val: boolean) => void;
@@ -21,6 +31,9 @@ export default function UserFilters({
   onSearchChange,
   roleFilter,
   onRoleFilterChange,
+  joinYear = 'all',
+  onJoinYearChange,
+  enrollmentByYear = [],
   totalFiltered,
   duplicatesOnly = false,
   onDuplicatesOnlyChange,
@@ -91,6 +104,23 @@ export default function UserFilters({
                 value={roleFilter}
                 onChange={(e) => onRoleFilterChange(e.target.value)}
                 options={getRoleOptions()}
+              />
+            </div>
+          )}
+
+          {onJoinYearChange && enrollmentByYear.length > 0 && (
+            <div className="w-full sm:w-44 flex items-center gap-2">
+              <Calendar size={15} className="text-gray-400 hidden sm:block flex-shrink-0" />
+              <Select
+                value={joinYear}
+                onChange={(e) => onJoinYearChange(e.target.value)}
+                options={[
+                  { value: 'all', label: 'All Join Years' },
+                  ...enrollmentByYear.map((row) => ({
+                    value: String(row.year),
+                    label: `Joined ${row.year} (${row.activeStudents})`,
+                  })),
+                ]}
               />
             </div>
           )}

@@ -36,6 +36,12 @@ interface DeepAnalyticsChartsProps {
   lecturerPerformance: any[];
   hourlyTraffic: { hour: string; attempts: number; avgScore: number }[];
   dayOfWeekTraffic: { day: string; attempts: number; avgScore: number }[];
+  enrollmentByYear?: {
+    year: number;
+    activeStudents: number;
+    uniqueActiveStudents: number;
+    graduatedStudents: number;
+  }[];
   mode: 'overview' | 'academic';
 }
 
@@ -78,6 +84,7 @@ export default function DeepAnalyticsCharts({
   lecturerPerformance,
   hourlyTraffic,
   dayOfWeekTraffic,
+  enrollmentByYear = [],
   mode,
 }: DeepAnalyticsChartsProps) {
   const peakHour =
@@ -251,6 +258,77 @@ export default function DeepAnalyticsCharts({
             </div>
           </Card>
         </div>
+
+        {/* Student Intake / Enrollment by Join Year */}
+        {enrollmentByYear.length > 0 && (
+          <Card className="border border-gray-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
+                  <Users size={16} className="text-blue-600" />
+                  Student Intake & Enrollment by Join Year
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Annual breakdown of active enrolled students and graduated cohorts by year
+                </p>
+              </div>
+              <Badge variant="secondary">
+                {enrollmentByYear.length} {enrollmentByYear.length === 1 ? 'Year' : 'Years'} Tracked
+              </Badge>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
+              <div className="lg:col-span-2 h-56 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={[...enrollmentByYear]
+                      .sort((a, b) => a.year - b.year)
+                      .map((r) => ({
+                        year: String(r.year),
+                        'Active Enrolled': r.activeStudents,
+                        'Graduated / Archived': r.graduatedStudents,
+                      }))}
+                    margin={{ top: 8, right: 12, left: -16, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                    <XAxis dataKey="year" tick={{ fontSize: 12, fill: '#334155', fontWeight: 600 }} />
+                    <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
+                    <Tooltip content={<ChartTooltip />} />
+                    <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '6px' }} />
+                    <Bar dataKey="Active Enrolled" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="Graduated / Archived" fill="#10b981" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {enrollmentByYear.map((row) => (
+                  <div
+                    key={row.year}
+                    className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between"
+                  >
+                    <div>
+                      <p className="text-sm font-bold text-slate-900">Year {row.year}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {row.uniqueActiveStudents.toLocaleString()} unique active IDs
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-xs font-bold text-blue-700">
+                        {row.activeStudents.toLocaleString()} active
+                      </p>
+                      {row.graduatedStudents > 0 && (
+                        <p className="text-[11px] font-semibold text-emerald-700">
+                          {row.graduatedStudents.toLocaleString()} graduated
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </Card>
+        )}
       </div>
     );
   }

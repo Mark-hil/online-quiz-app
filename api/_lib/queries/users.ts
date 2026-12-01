@@ -692,6 +692,7 @@ export async function getUsersPaginated(options: {
   role?: string;
   search?: string;
   duplicatesOnly?: boolean;
+  joinYear?: number | string | null;
 } = {}) {
   const page = Math.max(1, Math.floor(Number(options.page) || 1));
   const pageSize = Math.min(200, Math.max(1, Math.floor(Number(options.pageSize) || 10)));
@@ -699,6 +700,13 @@ export async function getUsersPaginated(options: {
   const tab = options.tab || 'all';
   const roleFilter = options.role && options.role !== 'all' ? options.role : null;
   const duplicatesOnly = Boolean(options.duplicatesOnly);
+  const parsedYear =
+    options.joinYear && options.joinYear !== 'all'
+      ? parseInt(String(options.joinYear), 10)
+      : NaN;
+  const joinYearFilter = Number.isFinite(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100
+    ? parsedYear
+    : null;
   const search = typeof options.search === 'string' && options.search.trim()
     ? `%${options.search.trim().toLowerCase()}%`
     : null;
@@ -763,6 +771,7 @@ export async function getUsersPaginated(options: {
         OR (${tab} = 'lecturers' AND role = 'lecturer')
         OR (${tab} = 'staff' AND role IN ('moderator', 'admin', 'super_admin')))
       AND (${roleFilter}::text IS NULL OR role = ${roleFilter})
+      AND (${joinYearFilter}::int IS NULL OR EXTRACT(YEAR FROM created_at)::int = ${joinYearFilter})
       AND (${duplicatesOnly} = false OR is_duplicate = true)
       AND (${search}::text IS NULL
         OR LOWER(COALESCE(name, '')) LIKE ${search}
@@ -880,6 +889,75 @@ export async function getInstitutionalImpactLedger(): Promise<InstitutionalImpac
     lifetimeAnswersGraded: archivedAnswers + activeAnswers,
     cohortsCompleted,
     cohortHistory,
+  };
+}
+
+export interface StudentEnrollmentYearRow {
+  year: number;
+  activeStudents: number;
+  uniqueActiveStudents: number;
+  graduatedStudents: number;
+}
+
+export async function getStudentEnrollmentByYear(): Promise<{
+  byYear: StudentEnrollmentYearRow[];
+  availableYears: number[];
+}> {
+  const [activeRows, ledger] = await Promise.all([
+    sql`
+      SELECT
+        EXTRACT(YEAR FROM created_at)::int AS year,
+        COUNT(*)::int AS active_students,
+        COUNT(DISTINCT COALESCE(
+          NULLIF(LOWER(REGEXP_REPLACE(TRIM(index_number), '[^a-zA-Z0-9]', '', 'g')), ''),
+          LOWER(REGEXP_REPLACE(TRIM(name), '\s+', ' ', 'g'))
+        ))::int AS unique_active_students
+      FROM profiles
+      WHERE role = 'student' AND created_at IS NOT NULL
+      GROUP BY EXTRACT(YEAR FROM created_at)::int
+      ORDER BY year DESC
+    `,
+    getInstitutionalImpactLedger().catch(() => null),
+  ]);
+
+  const yearMap = new Map<number, StudentEnrollmentYearRow>();
+
+  for (const r of (activeRows as any[]) || []) {
+    const yr = Number(r.year);
+    if (!Number.isFinite(yr)) continue;
+    yearMap.set(yr, {
+      year: yr,
+      activeStudents: Number(r.active_students || 0),
+      uniqueActiveStudents: Number(r.unique_active_students || 0),
+      graduatedStudents: 0,
+    });
+  }
+
+  if (ledger && Array.isArray(ledger.cohortHistory)) {
+    for (const c of ledger.cohortHistory) {
+      const archivedYear = c.archivedAt ? new Date(c.archivedAt).getFullYear() : NaN;
+      const labelMatch = String(c.label || '').match(/\b(20\d{2})\b/);
+      const yr = Number.isFinite(archivedYear)
+        ? archivedYear
+        : labelMatch
+          ? parseInt(labelMatch[1], 10)
+          : new Date().getFullYear();
+
+      const existing = yearMap.get(yr) || {
+        year: yr,
+        activeStudents: 0,
+        uniqueActiveStudents: 0,
+        graduatedStudents: 0,
+      };
+      existing.graduatedStudents += Number(c.studentsCountAdded || c.rawStudentsCount || 0);
+      yearMap.set(yr, existing);
+    }
+  }
+
+  const byYear = Array.from(yearMap.values()).sort((a, b) => b.year - a.year);
+  return {
+    byYear,
+    availableYears: byYear.map((row) => row.year),
   };
 }
 
