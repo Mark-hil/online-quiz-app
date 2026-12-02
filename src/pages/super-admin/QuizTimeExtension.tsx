@@ -75,11 +75,12 @@ export default function QuizTimeExtension() {
     loadExtensionRequests();
     loadActiveQuizzes();
 
-    // Auto-refresh every 8 seconds so incoming remote requests appear in real time
+    // Auto-refresh every 20 seconds (pauses when tab is hidden)
     const pollInterval = setInterval(() => {
+      if (document.hidden || !navigator.onLine) return;
       loadQuizAttempts();
       loadExtensionRequests();
-    }, 8000);
+    }, 20000);
     return () => clearInterval(pollInterval);
   }, []);
 

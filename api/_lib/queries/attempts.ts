@@ -127,7 +127,14 @@ export async function getQuizAttempts(quizId?: string, studentId?: string) {
           SELECT COUNT(*)::int
           FROM quiz_attempt_questions aq
           WHERE aq.attempt_id = qa.id
-        ) as drawn_question_count
+        ) as drawn_question_count,
+        (
+          SELECT COUNT(*)::int
+          FROM student_answers sa
+          WHERE sa.attempt_id = qa.id
+            AND sa.answer_text IS NOT NULL
+            AND TRIM(sa.answer_text) <> ''
+        ) as answered_count
       FROM quiz_attempts qa
       WHERE qa.quiz_id = ${quizId}
       ORDER BY qa.started_at DESC
@@ -414,6 +421,68 @@ export async function upsertStudentAnswer(answer: any) {
     RETURNING *
   `;
   return result[0];
+}
+
+export async function batchUpsertStudentAnswers(
+  attemptId: string,
+  answers: Array<{ question_id: string; answer_text: string; is_flagged?: boolean }>
+) {
+  if (!attemptId || !Array.isArray(answers) || answers.length === 0) {
+    return { savedCount: 0, questionIds: [] };
+  }
+
+  // Deduplicate by question_id (keep latest) to avoid Postgres "ON CONFLICT DO UPDATE cannot affect row a second time"
+  const dedupedMap = new Map<string, { question_id: string; answer_text: string; is_flagged?: boolean }>();
+  for (const item of answers) {
+    if (!item?.question_id) continue;
+    dedupedMap.set(String(item.question_id), {
+      question_id: String(item.question_id),
+      answer_text: String(item.answer_text ?? ''),
+      ...(item.is_flagged !== undefined ? { is_flagged: Boolean(item.is_flagged) } : {}),
+    });
+  }
+
+  const items = Array.from(dedupedMap.values());
+  if (items.length === 0) {
+    return { savedCount: 0, questionIds: [] };
+  }
+
+  const rows = await sql`
+    INSERT INTO student_answers (attempt_id, question_id, answer_text, is_correct, marks_obtained, lecturer_comment, is_flagged)
+    SELECT
+      ${attemptId}::uuid,
+      x.question_id::uuid,
+      COALESCE(x.answer_text, ''),
+      NULL::boolean,
+      NULL::numeric,
+      '',
+      COALESCE(x.is_flagged, false)
+    FROM jsonb_to_recordset(${JSON.stringify(items)}::jsonb) AS x(
+      question_id text,
+      answer_text text,
+      is_flagged boolean
+    )
+    ON CONFLICT (attempt_id, question_id)
+    DO UPDATE SET
+      answer_text = EXCLUDED.answer_text,
+      is_correct = EXCLUDED.is_correct,
+      marks_obtained = EXCLUDED.marks_obtained,
+      lecturer_comment = EXCLUDED.lecturer_comment,
+      is_flagged = CASE
+        WHEN EXISTS (
+          SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(items)}::jsonb) AS y(question_id text, is_flagged boolean)
+          WHERE y.question_id::uuid = student_answers.question_id AND y.is_flagged IS NOT NULL
+        ) THEN EXCLUDED.is_flagged
+        ELSE student_answers.is_flagged
+      END,
+      updated_at = now()
+    RETURNING question_id
+  `;
+
+  return {
+    savedCount: rows.length,
+    questionIds: rows.map((r: any) => r.question_id),
+  };
 }
 
 export async function updateStudentAnswer(id: string, updates: any) {

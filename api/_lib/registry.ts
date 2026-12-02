@@ -548,6 +548,15 @@ export const registry: Record<string, MethodDefinition> = {
       }
     },
   },
+  batchUpsertStudentAnswers: {
+    handler: attempts.batchUpsertStudentAnswers,
+    allowedRoles: STUDENT_ONLY,
+    guard: async (user, args) => {
+      if (user.role === 'student' && args[0]) {
+        await assertAttemptOwner(args[0], user.id);
+      }
+    },
+  },
   updateStudentAnswer: {
     handler: attempts.updateStudentAnswer,
     allowedRoles: ACADEMIC_ROLES,

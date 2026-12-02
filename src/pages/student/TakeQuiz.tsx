@@ -181,6 +181,8 @@ export default function TakeQuiz() {
   // never calls a stale closure version
   const handleSubmitRef = useRef<() => void>(() => {});
   const debounceTimerRef = useRef<{ [key: string]: NodeJS.Timeout }>({});
+  const batchSyncTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const violationCountsRef = useRef({ tabSwitchCount: 0, copyAttempts: 0, rightClickCount: 0 });
 
   // Sync navPage with currentIndex
   useEffect(() => {
@@ -365,11 +367,17 @@ export default function TakeQuiz() {
     }
   }, [quiz?.id]);
 
-  // Periodic Proctoring Heartbeat (every 15s) to sync live snapshot and activity to DB for Live Invigilation
+  // Keep violation counts synced in a ref so the 60s heartbeat doesn't restart on every violation
+  useEffect(() => {
+    violationCountsRef.current = { tabSwitchCount, copyAttempts, rightClickCount };
+  }, [tabSwitchCount, copyAttempts, rightClickCount]);
+
+  // Periodic Proctoring Heartbeat (every 3 minutes) to sync live snapshot and activity to DB for Live Invigilation
   useEffect(() => {
     if (!attemptId || quizTerminated || showResults || timeLeft <= 0) return;
 
     const interval = setInterval(async () => {
+      if (!navigator.onLine) return;
       try {
         const snap = captureSnapshot();
         if (snap) {
@@ -377,10 +385,11 @@ export default function TakeQuiz() {
           const mediaUrl = await uploadProctoringSnapshot(snap, quiz?.id, user?.id);
           logProctoringEvent('heartbeat_snapshot', 'Routine live snapshot', mediaUrl);
         }
+        const counts = violationCountsRef.current;
         const payload: any = {
-          tab_switch_count: tabSwitchCount,
-          copy_attempts: copyAttempts,
-          right_click_count: rightClickCount,
+          tab_switch_count: counts.tabSwitchCount,
+          copy_attempts: counts.copyAttempts,
+          right_click_count: counts.rightClickCount,
           suspicious_activity: activityLogsRef.current,
           last_activity: new Date().toISOString(),
         };
@@ -396,10 +405,10 @@ export default function TakeQuiz() {
       } catch (e) {
         // silent heartbeat error
       }
-    }, 15000);
+    }, 180000);
 
     return () => clearInterval(interval);
-  }, [attemptId, quizTerminated, showResults, timeLeft > 0, tabSwitchCount, copyAttempts, rightClickCount]);
+  }, [attemptId, quizTerminated, showResults, timeLeft > 0]);
 
   // Live refs so the long-lived online listener reads current values (avoids stale closure)
   const timesUpRef = useRef(timesUp);
@@ -425,17 +434,21 @@ export default function TakeQuiz() {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    // Periodic sync heartbeat every 10s if answers are waiting to be saved
+    // Periodic sync heartbeat every 45s if answers are waiting to be saved (batches all pending into 1 request)
     const syncInterval = setInterval(() => {
       if (navigator.onLine && Object.keys(pendingSyncQueueRef.current).length > 0) {
         syncPendingAnswers();
       }
-    }, 10000);
+    }, 45000);
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       clearInterval(syncInterval);
+      if (batchSyncTimerRef.current) {
+        clearTimeout(batchSyncTimerRef.current);
+        batchSyncTimerRef.current = null;
+      }
     };
   }, [attemptId]);
 
@@ -448,19 +461,37 @@ export default function TakeQuiz() {
       return;
     }
 
-    for (const [qId, ans] of entries) {
-      try {
-        await db.upsertStudentAnswer({
-          attempt_id: attemptId,
-          question_id: qId,
-          answer_text: ans,
-          is_correct: null,
-          marks_obtained: null,
-          lecturer_comment: '',
-        });
-        delete pendingSyncQueueRef.current[qId];
-      } catch (e) {
-        console.warn(`Background resync retry failed for question ${qId}:`, e);
+    const batchPayload = entries.map(([qId, ans]) => ({
+      question_id: qId,
+      answer_text: ans,
+    }));
+
+    try {
+      await db.batchUpsertStudentAnswers(attemptId, batchPayload);
+      for (const [qId, ans] of entries) {
+        // Only clear from queue if the student hasn't changed this answer again while in-flight
+        if (pendingSyncQueueRef.current[qId] === ans) {
+          delete pendingSyncQueueRef.current[qId];
+        }
+      }
+    } catch (batchErr) {
+      console.warn('Batch answer sync failed, falling back to per-item sync:', batchErr);
+      for (const [qId, ans] of entries) {
+        try {
+          await db.upsertStudentAnswer({
+            attempt_id: attemptId,
+            question_id: qId,
+            answer_text: ans,
+            is_correct: null,
+            marks_obtained: null,
+            lecturer_comment: '',
+          });
+          if (pendingSyncQueueRef.current[qId] === ans) {
+            delete pendingSyncQueueRef.current[qId];
+          }
+        } catch (e) {
+          console.warn(`Background resync retry failed for question ${qId}:`, e);
+        }
       }
     }
 
@@ -538,6 +569,7 @@ export default function TakeQuiz() {
     if (!interruptedGate.pendingRequest && !remoteRequestSent) return;
 
     const pollInterval = setInterval(async () => {
+      if (document.hidden || !navigator.onLine) return;
       try {
         const requests = await db.getAttemptExtensionRequests(interruptedGate.attempt.id);
         const req = requests?.[0];
@@ -556,7 +588,7 @@ export default function TakeQuiz() {
       } catch (e) {
         console.warn('Error polling for extension approval:', e);
       }
-    }, 3000);
+    }, 10000);
 
     return () => clearInterval(pollInterval);
   }, [interruptedGate?.attempt?.id, interruptedGate?.pendingRequest, remoteRequestSent]);
@@ -1065,38 +1097,16 @@ export default function TakeQuiz() {
       console.warn('LocalStorage save failed:', e);
     }
 
-    // 2. Track in unsynced queue
+    // 2. Track in unsynced queue and batch-flush to server every 45 seconds (1 request for all pending answers)
     pendingSyncQueueRef.current[questionId] = answer;
     setHasUnsyncedAnswers(true);
 
-    if (debounceTimerRef.current[questionId]) {
-      clearTimeout(debounceTimerRef.current[questionId]);
+    if (!batchSyncTimerRef.current) {
+      batchSyncTimerRef.current = setTimeout(async () => {
+        batchSyncTimerRef.current = null;
+        await syncPendingAnswers();
+      }, 45000);
     }
-
-    debounceTimerRef.current[questionId] = setTimeout(async () => {
-      if (!navigator.onLine) {
-        // Kept in pendingSyncQueueRef and will be synced upon network reconnection
-        return;
-      }
-
-      try {
-        await db.upsertStudentAnswer({
-          attempt_id: attemptId,
-          question_id: questionId,
-          answer_text: answer,
-          is_correct: null,
-          marks_obtained: null,
-          lecturer_comment: '',
-        });
-        delete pendingSyncQueueRef.current[questionId];
-        if (Object.keys(pendingSyncQueueRef.current).length === 0) {
-          setHasUnsyncedAnswers(false);
-        }
-        setLastSyncTime(new Date());
-      } catch (error) {
-        console.error('Failed to auto-save answer to server:', error);
-      }
-    }, 1000);
   };
 
   const handleFlagChange = async (index: number, isFlagged: boolean) => {

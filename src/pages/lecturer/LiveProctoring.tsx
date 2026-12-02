@@ -44,12 +44,15 @@ export default function LiveProctoring() {
     loadData();
   }, [quizId]);
 
-  // Real-time polling every 5 seconds
+  const [questionsCount, setQuestionsCount] = useState(0);
+
+  // Real-time polling every 15 seconds (pauses when tab is hidden)
   useEffect(() => {
     if (!autoRefresh) return;
     const interval = setInterval(() => {
+      if (document.hidden || !navigator.onLine) return;
       loadData(false);
-    }, 5000);
+    }, 15000);
     return () => clearInterval(interval);
   }, [quizId, autoRefresh]);
 
@@ -58,66 +61,74 @@ export default function LiveProctoring() {
     if (showLoadingSpinner) setLoading(true);
 
     try {
-      const [quizData, attemptsData, questionsData] = await Promise.all([
-        db.getQuiz(quizId),
-        db.getQuizAttempts(quizId),
-        db.getQuestions(quizId),
-      ]);
+      let currentQuiz = quiz;
+      let currentQuestionsCount = questionsCount;
+      let attemptsData: any[] = [];
 
-      if (quizData) {
-        setQuiz(quizData as Quiz);
+      if (showLoadingSpinner || !currentQuiz) {
+        const [quizData, fetchedAttempts, questionsData] = await Promise.all([
+          db.getQuiz(quizId),
+          db.getQuizAttempts(quizId),
+          db.getQuestions(quizId),
+        ]);
+        if (quizData) {
+          currentQuiz = quizData as Quiz;
+          setQuiz(currentQuiz);
+        }
+        currentQuestionsCount = Array.isArray(questionsData) ? questionsData.length : 0;
+        setQuestionsCount(currentQuestionsCount);
+        attemptsData = fetchedAttempts || [];
+      } else {
+        attemptsData = (await db.getQuizAttempts(quizId)) || [];
       }
 
-      // Fetch student profiles for all attempt student IDs
-      const studentIds = [...new Set(attemptsData.map((a: any) => a.student_id))];
+      // Fetch student profiles for all attempt student IDs (filter out null/graduated IDs)
+      const studentIds = [...new Set(attemptsData.map((a: any) => a.student_id).filter(Boolean))];
       const profiles = studentIds.length > 0 ? await db.getProfilesByIds(studentIds) : [];
       const profileMap = new Map(profiles.map((p: any) => [p.id, p]));
 
-      // Format attempts with telemetry
-      const formatted: StudentAttemptItem[] = await Promise.all(
-        attemptsData.map(async (a: any) => {
-          const profile = profileMap.get(a.student_id);
-          let parsedLogs: any[] = [];
-          let latestSnap: string | null = null;
+      const totalExpectedQuestions =
+        currentQuiz?.is_dynamic_draw && Number(currentQuiz.draw_question_count) > 0
+          ? Number(currentQuiz.draw_question_count)
+          : currentQuestionsCount;
 
-          if (a.suspicious_activity) {
-            try {
-              parsedLogs = typeof a.suspicious_activity === 'string'
-                ? JSON.parse(a.suspicious_activity)
-                : a.suspicious_activity;
+      // Format attempts with telemetry (zero N+1 queries — answered_count comes from SQL)
+      const formatted: StudentAttemptItem[] = attemptsData.map((a: any) => {
+        const profile = profileMap.get(a.student_id);
+        let parsedLogs: any[] = [];
+        let latestSnap: string | null = null;
 
-              // Find the most recent snapshot in logs
-              if (Array.isArray(parsedLogs)) {
-                for (let i = parsedLogs.length - 1; i >= 0; i--) {
-                  if (parsedLogs[i].snapshot) {
-                    latestSnap = parsedLogs[i].snapshot;
-                    break;
-                  }
+        if (a.suspicious_activity) {
+          try {
+            parsedLogs = typeof a.suspicious_activity === 'string'
+              ? JSON.parse(a.suspicious_activity)
+              : a.suspicious_activity;
+
+            // Find the most recent snapshot in logs
+            if (Array.isArray(parsedLogs)) {
+              for (let i = parsedLogs.length - 1; i >= 0; i--) {
+                if (parsedLogs[i].snapshot) {
+                  latestSnap = parsedLogs[i].snapshot;
+                  break;
                 }
               }
-            } catch (e) {
-              // ignore parse errors
             }
+          } catch (e) {
+            // ignore parse errors
           }
+        }
 
-          // Count answered questions
-          const answers = await db.getStudentAnswers(a.id);
-          const answeredCount = answers.filter((ans: any) => ans.answer_text && ans.answer_text.trim() !== '').length;
-          const totalExpectedQuestions =
-            quizData?.is_dynamic_draw && Number(quizData.draw_question_count) > 0
-              ? Number(quizData.draw_question_count)
-              : questionsData.length;
+        const answeredCount = Number(a.answered_count || 0);
 
-          return {
-            ...a,
-            student_name: profile?.name || 'Unknown Student',
-            index_number: profile?.index_number || 'N/A',
-            answered_count: answeredCount,
-            total_questions: totalExpectedQuestions,
-            latest_snapshot: latestSnap,
-          };
-        })
-      );
+        return {
+          ...a,
+          student_name: profile?.name || a.student_name_snapshot || 'Unknown Student',
+          index_number: profile?.index_number || a.student_index_snapshot || 'N/A',
+          answered_count: answeredCount,
+          total_questions: totalExpectedQuestions || Number(a.drawn_question_count || 0),
+          latest_snapshot: latestSnap,
+        };
+      });
 
       // Prioritize high-risk students at the top
       formatted.sort((a, b) => {
