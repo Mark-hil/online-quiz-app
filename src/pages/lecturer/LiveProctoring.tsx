@@ -46,13 +46,13 @@ export default function LiveProctoring() {
 
   const [questionsCount, setQuestionsCount] = useState(0);
 
-  // Real-time polling every 15 seconds (pauses when tab is hidden)
+  // Real-time polling every 10 minutes (pauses when tab is hidden; manual Refresh button always available)
   useEffect(() => {
     if (!autoRefresh) return;
     const interval = setInterval(() => {
       if (document.hidden || !navigator.onLine) return;
       loadData(false);
-    }, 15000);
+    }, 600000);
     return () => clearInterval(interval);
   }, [quizId, autoRefresh]);
 
