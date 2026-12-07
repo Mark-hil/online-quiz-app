@@ -372,7 +372,7 @@ export default function TakeQuiz() {
     violationCountsRef.current = { tabSwitchCount, copyAttempts, rightClickCount };
   }, [tabSwitchCount, copyAttempts, rightClickCount]);
 
-  // Periodic Proctoring Heartbeat (every 10 minutes) to sync live snapshot and activity to DB for Live Invigilation
+  // Periodic Proctoring Heartbeat (every 30 minutes) to sync live snapshot and activity to DB for Live Invigilation
   useEffect(() => {
     if (!attemptId || quizTerminated || showResults || timeLeft <= 0) return;
 
@@ -405,7 +405,7 @@ export default function TakeQuiz() {
       } catch (e) {
         // silent heartbeat error
       }
-    }, 600000);
+    }, 1800000);
 
     return () => clearInterval(interval);
   }, [attemptId, quizTerminated, showResults, timeLeft > 0]);
@@ -434,12 +434,12 @@ export default function TakeQuiz() {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    // Periodic sync heartbeat every 3 minutes if answers are waiting to be saved (batches all pending into 1 request)
+    // Periodic sync heartbeat every 10 minutes if answers are waiting to be saved (batches all pending into 1 request)
     const syncInterval = setInterval(() => {
       if (navigator.onLine && Object.keys(pendingSyncQueueRef.current).length > 0) {
         syncPendingAnswers();
       }
-    }, 180000);
+    }, 600000);
 
     return () => {
       window.removeEventListener('online', handleOnline);
@@ -1097,7 +1097,7 @@ export default function TakeQuiz() {
       console.warn('LocalStorage save failed:', e);
     }
 
-    // 2. Track in unsynced queue and batch-flush to server every 3 minutes (1 request for all pending answers)
+    // 2. Track in unsynced queue and batch-flush to server every 10 minutes (1 request for all pending answers)
     pendingSyncQueueRef.current[questionId] = answer;
     setHasUnsyncedAnswers(true);
 
@@ -1105,7 +1105,7 @@ export default function TakeQuiz() {
       batchSyncTimerRef.current = setTimeout(async () => {
         batchSyncTimerRef.current = null;
         await syncPendingAnswers();
-      }, 180000);
+      }, 600000);
     }
   };
 
