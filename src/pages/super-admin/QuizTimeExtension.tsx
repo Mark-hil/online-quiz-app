@@ -69,6 +69,7 @@ export default function QuizTimeExtension() {
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const [requestsPage, setRequestsPage] = useState(1);
   const [requestsPerPage, setRequestsPerPage] = useState(5);
+  const [requestMinutesMap, setRequestMinutesMap] = useState<Record<string, string>>({});
 
   useEffect(() => {
     loadQuizAttempts();
@@ -151,18 +152,26 @@ export default function QuizTimeExtension() {
     }
   };
 
-  const handleExtendTime = async (attemptId: string, minutes: number, reason: string, skipCreateRequest = false) => {
+  const handleExtendTime = async (
+    attemptId: string,
+    minutes: number,
+    reason: string,
+    skipCreateRequest = false,
+    studentNameFallback?: string
+  ) => {
     try {
       const attempt = quizAttempts.find(a => a.id === attemptId);
-      if (!attempt) return;
 
       // Security Guard: Prohibit extensions for candidates terminated for cheating
-      if (attempt.cheated) {
+      if (attempt?.cheated) {
         alert('⛔ Cannot Extend Attempt:\n\nThis student attempt was terminated for academic dishonesty / cheating. Time extensions are restricted.');
         return;
       }
 
-      const wasSubmittedOrExpired = attempt.status === 'submitted' || attempt.status === 'graded' || attempt.status === 'expired' || attempt.time_remaining <= 0;
+      const studentDisplayName = attempt?.student_name || studentNameFallback || 'Student';
+      const wasSubmittedOrExpired = attempt
+        ? (attempt.status === 'submitted' || attempt.status === 'graded' || attempt.status === 'expired' || attempt.time_remaining <= 0)
+        : true;
 
       // Update attempt status to in_progress and bridge elapsed dead time + added minutes in database
       await db.extendQuizTime(attemptId, minutes, user?.id || '');
@@ -173,7 +182,7 @@ export default function QuizTimeExtension() {
         wasSubmittedOrExpired ? 'reopen_and_extend_time' : 'extend_time',
         'quiz_attempt',
         attemptId,
-        JSON.stringify({ extended_minutes: minutes, reason, previous_status: attempt.status })
+        JSON.stringify({ extended_minutes: minutes, reason, previous_status: attempt?.status || 'unknown' })
       );
 
       // Create extension request record if not approving an existing request
@@ -183,8 +192,8 @@ export default function QuizTimeExtension() {
 
       alert(
         wasSubmittedOrExpired
-          ? `✅ Attempt reopened for ${attempt.student_name} with a fresh ${minutes} minutes starting right now (all previously saved answers preserved).`
-          : `✅ Time successfully extended by ${minutes} minutes for ${attempt.student_name}.`
+          ? `✅ Attempt reopened for ${studentDisplayName} with a fresh ${minutes} minutes starting right now (all previously saved answers preserved).`
+          : `✅ Time successfully extended by ${minutes} minutes for ${studentDisplayName}.`
       );
       loadQuizAttempts();
       loadExtensionRequests();
@@ -236,16 +245,35 @@ export default function QuizTimeExtension() {
       const request = extensionRequests.find(r => r.id === requestId);
       if (!request) return;
 
-      if (isQuizDeadlinePassed(request.quiz_deadline)) {
-        alert('⛔ Cannot Approve Request:\n\nThe overall quiz deadline for this exam has already passed. Students cannot take or continue closed exams.\n\nAn administrator or lecturer must first adjust the quiz deadline before time extensions can be granted.');
+      const rawInput = requestMinutesMap[requestId];
+      const grantedMinutes =
+        rawInput !== undefined && rawInput.trim() !== ''
+          ? parseInt(rawInput, 10)
+          : Number(request.extension_minutes || 0);
+
+      if (isNaN(grantedMinutes) || grantedMinutes < 0 || grantedMinutes > 240) {
+        alert('Please enter a valid number of minutes between 0 and 240.');
         return;
       }
 
-      // Update the request status
-      await db.updateExtensionRequestStatus(requestId, 'approved', user?.id || '');
+      if (isQuizDeadlinePassed(request.quiz_deadline)) {
+        const confirmed = window.confirm(
+          `⚠️ Quiz Deadline Override\n\nThe overall deadline for "${request.quiz_title}" has already passed.\n\nDo you want to override the deadline and grant ${request.student_name} +${grantedMinutes} minutes to resume?`
+        );
+        if (!confirmed) return;
+      }
+
+      // Update the request status and record the admin-approved minutes
+      await db.updateExtensionRequestStatus(requestId, 'approved', user?.id || '', grantedMinutes);
 
       // Apply the time extension
-      await handleExtendTime(request.attempt_id, request.extension_minutes, request.reason, true);
+      await handleExtendTime(
+        request.attempt_id,
+        grantedMinutes,
+        request.reason,
+        true,
+        request.student_name
+      );
       
       loadExtensionRequests();
     } catch (error) {
@@ -607,15 +635,51 @@ export default function QuizTimeExtension() {
                       </div>
                     </div>
                     {request.status === 'pending' && (
-                      <div className="flex items-center gap-2 sm:self-center">
+                      <div className="flex flex-wrap items-center gap-2 sm:self-center">
+                        <div className="flex items-center gap-1.5 bg-white border border-gray-300 rounded-lg px-2 py-1 shadow-2xs">
+                          <label
+                            htmlFor={`grant-mins-${request.id}`}
+                            className="text-[11px] font-semibold text-gray-600 whitespace-nowrap"
+                          >
+                            Grant:
+                          </label>
+                          <input
+                            id={`grant-mins-${request.id}`}
+                            type="number"
+                            min={0}
+                            max={240}
+                            value={
+                              requestMinutesMap[request.id] !== undefined
+                                ? requestMinutesMap[request.id]
+                                : String(request.extension_minutes ?? 0)
+                            }
+                            onChange={(e) =>
+                              setRequestMinutesMap((prev) => ({
+                                ...prev,
+                                [request.id]: e.target.value,
+                              }))
+                            }
+                            className="w-14 text-xs font-bold text-gray-900 text-center border border-gray-200 rounded px-1 py-0.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            title="Enter exact minutes to grant (0 to just unlock without extra time)"
+                          />
+                          <span className="text-[11px] text-gray-500">min</span>
+                        </div>
                         <Button
                           size="sm"
-                          disabled={isClosed}
                           onClick={() => handleApproveRequest(request.id)}
-                          className={isClosed ? 'opacity-50 cursor-not-allowed' : 'bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm'}
+                          className={
+                            isClosed
+                              ? 'bg-amber-600 hover:bg-amber-700 text-white font-semibold shadow-sm'
+                              : 'bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm'
+                          }
+                          title={
+                            isClosed
+                              ? 'Quiz deadline passed — click to override and approve extension'
+                              : 'Approve extension request'
+                          }
                         >
                           <CheckCircle size={15} className="mr-1" />
-                          Approve
+                          {isClosed ? 'Approve (Override)' : 'Approve'}
                         </Button>
                         <Button
                           size="sm"

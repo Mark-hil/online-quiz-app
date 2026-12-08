@@ -151,7 +151,21 @@ export async function getExtensionRequests(limit: number = 50) {
   `;
 }
 
-export async function updateExtensionRequestStatus(requestId: string, status: string, processedBy: string) {
+export async function updateExtensionRequestStatus(
+  requestId: string,
+  status: string,
+  processedBy: string,
+  approvedMinutes?: number
+) {
+  if (approvedMinutes !== undefined && Number.isFinite(Number(approvedMinutes)) && Number(approvedMinutes) >= 0) {
+    const mins = Math.floor(Number(approvedMinutes));
+    return await sql`
+      UPDATE extension_requests 
+      SET status = ${status}, extension_minutes = ${mins}, processed_at = NOW(), processed_by = ${processedBy}
+      WHERE id = ${requestId}
+      RETURNING *
+    `;
+  }
   return await sql`
     UPDATE extension_requests 
     SET status = ${status}, processed_at = NOW(), processed_by = ${processedBy}
